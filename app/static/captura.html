@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fale com a gente</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="auth-body">
+  <form class="auth-card form-wide" id="form-captura">
+    <div class="auth-logo">CRM</div>
+    <h1>Quero receber uma proposta</h1>
+    <p class="auth-sub">Preencha os dados e nosso time entra em contato.</p>
+
+    <label>Nome completo *
+      <input type="text" name="nome" required minlength="2" maxlength="120">
+    </label>
+    <label>Empresa
+      <input type="text" name="empresa" maxlength="120">
+    </label>
+    <label>E-mail
+      <input type="email" name="email" maxlength="160">
+    </label>
+    <label>Telefone / WhatsApp
+      <input type="tel" name="telefone" placeholder="(44) 99999-9999">
+    </label>
+    <label>Faixa de investimento
+      <input type="number" name="valor_estimado" min="0" step="100" value="0">
+    </label>
+    <label>Como podemos ajudar?
+      <textarea name="observacoes" rows="3" maxlength="2000"></textarea>
+    </label>
+
+    <input type="hidden" name="utm_source" id="utm_source">
+
+    <button type="submit" class="btn btn-primary">Enviar</button>
+    <p class="auth-erro" id="msg-erro"></p>
+    <p class="auth-ok" id="msg-ok">Recebemos seus dados. Em breve entraremos em contato.</p>
+  </form>
+
+  <script>
+    var params = new URLSearchParams(location.search);
+    document.getElementById('utm_source').value = params.get('utm_source') || 'site';
+
+    document.getElementById('form-captura').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var form = e.target;
+      var btn = form.querySelector('button');
+      var dados = Object.fromEntries(new FormData(form).entries());
+      dados.valor_estimado = Number(dados.valor_estimado || 0);
+      if (!dados.email) delete dados.email;
+      if (!dados.telefone) delete dados.telefone;
+
+      btn.disabled = true;
+      btn.textContent = 'Enviando...';
+      try {
+        var r = await fetch('/api/captura', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(dados)
+        });
+        if (!r.ok) throw new Error((await r.json()).detail || 'Erro ao enviar');
+        form.reset();
+        document.getElementById('msg-ok').style.display = 'block';
+      } catch (err) {
+        var el = document.getElementById('msg-erro');
+        el.textContent = typeof err.message === 'string' ? err.message : 'Verifique os dados.';
+        el.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Enviar';
+      }
+    });
+  </script>
+</body>
+</html>

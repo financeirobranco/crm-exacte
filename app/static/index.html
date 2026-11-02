@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CRM - Funil de Vendas</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">CRM<span>Funil de Vendas</span></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="topbar-actions">
+      <button class="btn btn-primary" id="btn-novo">+ Novo Lead</button>
+      <a class="btn btn-ghost" href="/captura" target="_blank">Formulario publico</a>
+      <a class="btn btn-ghost" href="/logout">Sair</a>
+    </div>
+  </header>
+
+  <main class="board" id="board"></main>
+
+  <div class="modal-overlay" id="modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="modal-title">Novo Lead</h2>
+        <button class="icon-btn" id="modal-close">&times;</button>
+      </div>
+      <form id="form-lead" class="modal-body">
+        <input type="hidden" id="lead-id">
+        <label>Nome *<input type="text" id="f-nome" required maxlength="120"></label>
+        <label>Empresa<input type="text" id="f-empresa" maxlength="120"></label>
+        <div class="grid-2">
+          <label>E-mail<input type="email" id="f-email" maxlength="160"></label>
+          <label>Telefone<input type="tel" id="f-telefone" maxlength="40"></label>
+        </div>
+        <div class="grid-2">
+          <label>Valor estimado (R$)<input type="number" id="f-valor" min="0" step="100" value="0"></label>
+          <label>Etapa<select id="f-etapa"></select></label>
+        </div>
+        <label>Observacoes<textarea id="f-obs" rows="3" maxlength="2000"></textarea></label>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-danger" id="btn-excluir" style="display:none">Excluir</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-ghost" id="btn-cancelar">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

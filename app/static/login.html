@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Entrar - CRM</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="auth-body">
+  <form class="auth-card" method="post" action="/login">
+    <div class="auth-logo">CRM</div>
+    <h1>Acessar painel</h1>
+    <p class="auth-sub">Gestao de leads e oportunidades</p>
+    <label>Usuario
+      <input type="text" name="usuario" required autofocus autocomplete="username">
+    </label>
+    <label>Senha
+      <input type="password" name="senha" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="btn btn-primary">Entrar</button>
+    <p class="auth-erro" id="erro">Usuario ou senha invalidos.</p>
+  </form>
+  <script>
+    if (new URLSearchParams(location.search).has('erro')) {
+      document.getElementById('erro').style.display = 'block';
+    }
+  </script>
+</body>
+</html>
