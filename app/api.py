@@ -104,16 +104,23 @@ def serializa_lead(lead: models.Lead) -> dict:
     except (ValueError, TypeError):
         socios = []
 
+    documento = lead.documento
+    digitos = servico_cnpj.so_digitos(documento) if documento else ""
+
+    if len(digitos) == 14:
+        cnpj_formatado = servico_cnpj.formata_cnpj(digitos)
+    else:
+        cnpj_formatado = documento or None
+
     return {
         "id": lead.id,
         "nome": lead.nome,
         "razao_social": lead.razao_social or lead.nome,
         "nome_fantasia": lead.nome_fantasia,
         "empresa": lead.empresa,
-        "cnpj": lead.documento,
-        "cnpj_formatado": (
-            servico_cnpj.formata_cnpj(lead.documento) if lead.documento else None
-        ),
+        "documento": documento,
+        "cnpj": documento,
+        "cnpj_formatado": cnpj_formatado,
         "municipio": lead.municipio,
         "uf": lead.uf,
         "endereco": lead.endereco,
@@ -674,35 +681,151 @@ class LeadPatchIn(BaseModel):
     valor_estimado: float | None = None
     observacoes: str | None = None
 
+class LeadEdicaoIn(BaseModel):
+    nome: str | None = None
+    empresa: str | None = None
+    email: str | None = None
+    telefone: str | None = None
+    documento: str | None = None
+
+    razao_social: str | None = None
+    nome_fantasia: str | None = None
+    situacao_cadastral: str | None = None
+    cnae_principal: str | None = None
+    cnae_descricao: str | None = None
+
+    cep: str | None = None
+    endereco: str | None = None
+    municipio: str | None = None
+    uf: str | None = None
+
+    capital_social: float | None = None
+    data_abertura: str | None = None
+
+    valor_estimado: float | None = None
+    observacoes: str | None = None
 
 @router.patch("/leads/{lead_id}")
-def atualizar_lead(lead_id: str, dados: LeadPatchIn, request: Request,
-                   db: Session = Depends(get_db)):
+def editar_lead(lead_id: str, dados: LeadEdicaoIn, request: Request,
+                db: Session = Depends(get_db)):
     usuario = usuario_atual(request, db)
-    lead = db.get(models.Lead, lead_id)
-    if lead is None or lead.usuario_id != usuario.id:
+
+    lead = db.query(models.Lead).filter(models.Lead.id == lead_id).first()
+    if not lead:
         raise HTTPException(404, "Lead não encontrado")
 
-    if dados.pre_etapa:
-        lead.pre_etapa = models.PreEtapa(dados.pre_etapa)
-        registrar(db, usuario, "movimentacao",
-                  f"Lead movido para {dados.pre_etapa}",
-                  lead.razao_social or lead.nome, lead.razao_social)
+    if lead.usuario_id != usuario.id and usuario.papel != models.Papel.ADMIN:
+        raise HTTPException(403, "Você não tem permissão para editar este lead")
 
-    if dados.etapa:
-        lead.etapa = models.EtapaFunil(dados.etapa)
-        lead.pre_etapa = None
-        registrar(db, usuario, "movimentacao",
-                  f"Lead movido para {dados.etapa}",
-                  lead.razao_social or lead.nome, lead.razao_social)
+    enviados = (
+        dados.model_dump(exclude_unset=True)
+        if hasattr(dados, "model_dump")
+        else dados.dict(exclude_unset=True)
+    )
 
-    if dados.valor_estimado is not None:
-        lead.valor_estimado = max(0.0, dados.valor_estimado)
-    if dados.observacoes is not None:
-        lead.observacoes = dados.observacoes
+    alteracoes = []
 
+    for campo, valor_bruto in enviados.items():
+        if campo not in CAMPOS_EDITAVEIS:
+            continue
+
+        valor = valor_bruto
+        if isinstance(valor, str):
+            valor = valor.strip()
+        if valor == "":
+            valor = None
+
+        # -------- validações por campo --------
+        if campo == "nome":
+            if not valor:
+                raise HTTPException(400, "O nome do contato não pode ficar vazio")
+
+        if campo == "email" and valor:
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", valor):
+                raise HTTPException(400, "E-mail inválido")
+            valor = valor.lower()
+
+        if campo == "uf" and valor:
+            valor = valor.upper()
+            if len(valor) != 2 or not valor.isalpha():
+                raise HTTPException(400, "UF deve ter duas letras")
+
+        if campo == "documento":
+            numero = servico_cnpj.so_digitos(valor) if valor else None
+            if numero:
+                if len(numero) == 14 and not servico_cnpj.valida_cnpj(numero):
+                    raise HTTPException(
+                        400, "CNPJ inválido: o dígito verificador não confere"
+                    )
+                if len(numero) not in (11, 14):
+                    raise HTTPException(
+                        400, "Documento deve ter 11 (CPF) ou 14 (CNPJ) dígitos"
+                    )
+
+                outro = (
+                    db.query(models.Lead)
+                    .filter(
+                        models.Lead.usuario_id == usuario.id,
+                        models.Lead.documento == numero,
+                        models.Lead.id != lead.id,
+                    )
+                    .first()
+                )
+                if outro:
+                    raise HTTPException(
+                        409,
+                        f"Já existe outro lead com este documento: "
+                        f"{outro.razao_social or outro.nome}",
+                    )
+            valor = numero
+
+        if campo == "cnae_principal" and valor:
+            valor = servico_cnpj.so_digitos(valor) or None
+
+        if campo == "valor_estimado":
+            if valor is None:
+                valor = 0.0
+            if valor < 0:
+                raise HTTPException(400, "Valor estimado não pode ser negativo")
+
+        if campo == "capital_social" and valor is not None and valor < 0:
+            raise HTTPException(400, "Capital social não pode ser negativo")
+
+        # -------- compara e grava --------
+        atual = getattr(lead, campo)
+
+        if campo == "valor_estimado":
+            if abs(float(atual or 0) - float(valor or 0)) < 0.005:
+                continue
+        else:
+            if (atual or None) == (valor or None):
+                continue
+
+        setattr(lead, campo, valor)
+        alteracoes.append(ROTULOS_CAMPO.get(campo, campo))
+
+    if not alteracoes:
+        return {
+            "alterado": False,
+            "campos": [],
+            "lead": serializa_lead(lead),
+        }
+
+    lead.atualizado_em = models.agora()
+
+    registrar(
+        db, usuario, "edicao",
+        f"Lead editado: {lead.razao_social or lead.nome}",
+        "Campos alterados: " + ", ".join(alteracoes),
+    )
     db.commit()
-    return {"ok": True, "lead": serializa_lead(lead)}
+    db.refresh(lead)
+
+    return {
+        "alterado": True,
+        "campos": alteracoes,
+        "lead": serializa_lead(lead),
+    }
 
 
 @router.post("/leads/{lead_id}/enviar-ao-kanban")
