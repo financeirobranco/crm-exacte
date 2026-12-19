@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block titulo %}Metas — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Metas{% endblock %}
+{% block subtitulo %}Acompanhe o esforço de captação e o resultado do mês{% endblock %}
+
+{% block conteudo %}
+<section class="card">
+  <div class="grade-filtros">
+    <label>Período
+      <input type="month" id="periodo">
+    </label>
+    <label>Meta de leads
+      <input type="number" id="meta-leads" min="0" step="1" value="0">
+    </label>
+    <label>Meta de receita (R$)
+      <input type="number" id="meta-valor" min="0" step="0.01" value="0">
+    </label>
+    <div class="alinhar-fim">
+      <button class="btn btn-primario" onclick="salvarMeta()">Salvar meta</button>
+    </div>
+  </div>
+</section>
+
+<div class="metricas">
+  <div class="card metrica">
+    <span>Leads captados</span>
+    <strong id="m-leads">0</strong>
+    <div class="barra"><div class="barra-fill" id="b-leads"></div></div>
+    <p class="pequeno" id="t-leads">—</p>
+  </div>
+  <div class="card metrica">
+    <span>Receita fechada</span>
+    <strong id="m-valor">R$ 0,00</strong>
+    <div class="barra"><div class="barra-fill" id="b-valor"></div></div>
+    <p class="pequeno" id="t-valor">—</p>
+  </div>
+</div>
+
+<section class="card">
+  <span class="rotulo-secao">Últimos seis meses</span>
+  <div class="tabela-wrap">
+    <table class="tabela">
+      <thead>
+        <tr><th>Período</th><th>Meta</th><th>Captados</th><th>Atingimento</th></tr>
+      </thead>
+      <tbody id="corpo-historico"></tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var periodoAtual = new Date().toISOString().slice(0, 7);
+  document.getElementById('periodo').value = periodoAtual;
+
+  document.getElementById('periodo').addEventListener('change', function () {
+    periodoAtual = this.value || periodoAtual;
+    carregar();
+  });
+
+  async function carregar() {
+    try {
+      var r = await api('/api/metas?periodo=' + periodoAtual, 'GET');
+
+      document.getElementById('meta-leads').value = r.meta_leads;
+      document.getElementById('meta-valor').value = r.meta_valor;
+
+      document.getElementById('m-leads').textContent = r.captados;
+      document.getElementById('m-valor').textContent = brl(r.valor_ganho);
+
+      document.getElementById('b-leads').style.width = Math.min(100, r.progresso_leads) + '%';
+      document.getElementById('b-leads').style.background = r.progresso_leads >= 100 ? 'var(--ok)' : 'var(--accent)';
+      document.getElementById('t-leads').textContent = r.meta_leads
+        ? r.progresso_leads + '% da meta de ' + r.meta_leads + ' leads'
+        : 'Nenhuma meta definida';
+
+      document.getElementById('b-valor').style.width = Math.min(100, r.progresso_valor) + '%';
+      document.getElementById('b-valor').style.background = r.progresso_valor >= 100 ? 'var(--ok)' : 'var(--accent)';
+      document.getElementById('t-valor').textContent = r.meta_valor
+        ? r.progresso_valor + '% da meta de ' + brl(r.meta_valor)
+        : 'Nenhuma meta definida';
+
+      document.getElementById('corpo-historico').innerHTML = r.historico.map(function (h) {
+        var pct = h.meta_leads ? Math.round(h.captados / h.meta_leads * 100) : 0;
+        return '<tr>' +
+          '<td>' + h.periodo + '</td>' +
+          '<td>' + (h.meta_leads || '—') + '</td>' +
+          '<td>' + h.captados + '</td>' +
+          '<td>' + (h.meta_leads ? pct + '%' : '—') + '</td>' +
+          '</tr>';
+      }).join('');
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  async function salvarMeta() {
+    try {
+      await api('/api/metas', 'POST', {
+        periodo: periodoAtual,
+        meta_leads: Number(document.getElementById('meta-leads').value) || 0,
+        meta_valor: Number(document.getElementById('meta-valor').value) || 0
+      });
+      toast('Meta salva', 'ok');
+      carregar();
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  carregar();
+</script>
+{% endblock %}

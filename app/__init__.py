@@ -1,1 +1,1 @@
-"""Pacote da aplicação CRM."""
+# pacote app

@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% block titulo %}Kanban — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Kanban de vendas{% endblock %}
+{% block subtitulo %}Acompanhe cada oportunidade até o fechamento{% endblock %}
+
+{% block conteudo %}
+<div class="metricas">
+  <div class="card metrica"><span>Oportunidades abertas</span><strong id="m-abertas">0</strong></div>
+  <div class="card metrica"><span>Valor em negociação</span><strong id="m-valor">R$ 0,00</strong></div>
+  <div class="card metrica"><span>Taxa de conversão</span><strong id="m-conv">0%</strong></div>
+</div>
+
+<div class="linha-botoes">
+  <button class="btn btn-primario" onclick="abrirModal()">Novo lead manual</button>
+</div>
+
+<div class="kanban kanban-7" id="kanban"></div>
+
+<div class="modal-fundo oculto" id="modal-lead">
+  <div class="modal">
+    <header class="modal-topo">
+      <h2>Novo lead</h2>
+      <button class="btn-icone" onclick="fecharModal()" aria-label="Fechar">×</button>
+    </header>
+    <label>Empresa <input id="l-empresa" required></label>
+    <label>Contato <input id="l-contato"></label>
+    <div class="linha-2">
+      <label>Telefone <input id="l-telefone"></label>
+      <label>E-mail <input id="l-email" type="email"></label>
+    </div>
+    <div class="linha-2">
+      <label>Valor estimado <input id="l-valor" type="number" step="0.01" value="0"></label>
+      <label>Coluna inicial
+        <select id="l-etapa">
+          <option value="novo">Novo</option>
+          <option value="contato">Contato</option>
+          <option value="qualificado">Qualificado</option>
+        </select>
+      </label>
+    </div>
+    <p class="erro" id="erro-lead"></p>
+    <button class="btn btn-primario btn-bloco" onclick="salvarLead()">Criar lead</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var COLUNAS = [
+    ['novo', 'Novo', 'cinza'], ['contato', 'Contato', 'azul'],
+    ['qualificado', 'Qualificado', 'roxo'], ['proposta', 'Proposta', 'ambar'],
+    ['negociacao', 'Negociação', 'laranja'], ['ganho', 'Ganho', 'verde'],
+    ['perdido', 'Perdido', 'vermelho']
+  ];
+  var dados = {};
+
+  async function carregar() {
+    try {
+      var r = await api('/api/kanban', 'GET');
+      dados = r.colunas;
+      render();
+      document.getElementById('m-abertas').textContent = r.metricas.abertas;
+      document.getElementById('m-valor').textContent = brl(r.metricas.valor_negociacao);
+      document.getElementById('m-conv').textContent = r.metricas.conversao.toFixed(1) + '%';
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  function render() {
+    var html = '';
+    COLUNAS.forEach(function (c) {
+      var chave = c[0], titulo = c[1], cor = c[2];
+      var lista = dados[chave] || [];
+      var soma = lista.reduce(function (t, l) { return t + (l.valor_estimado || 0); }, 0);
+      html += '<section class="coluna">' +
+        '<header class="coluna-topo cor-' + cor + '"><span>' + titulo + '</span>' +
+        '<span class="badge">' + lista.length + '</span></header>' +
+        '<div class="coluna-soma">' + brl(soma) + '</div>' +
+        '<div class="coluna-corpo" data-drop="' + chave + '">' +
+        lista.map(function (l) { return card(l); }).join('') +
+        '</div></section>';
+    });
+    document.getElementById('kanban').innerHTML = html;
+    ligarDrop();
+  }
+
+  function card(l) {
+    return '<article class="card-lead" draggable="true" data-id="' + l.id + '">' +
+      '<strong>' + (l.empresa || l.razao_social || '—') + '</strong>' +
+      '<span class="pequeno">' + (l.telefone || l.email || '—') + '</span>' +
+      '<span class="pequeno">' + (l.municipio || '—') + '/' + (l.uf || '—') + '</span>' +
+      '<div class="linha-badges"><span class="valor">' + brl(l.valor_estimado || 0) + '</span>' +
+      (l.cnae_principal ? '<span class="selo-neutro">' + l.cnae_principal + '</span>' : '') +
+      '</div></article>';
+  }
+
+  function ligarDrop() {
+    document.querySelectorAll('.card-lead').forEach(function (c) {
+      c.addEventListener('dragstart', function (e) {
+        e.dataTransfer.setData('text/plain', c.dataset.id);
+      });
+    });
+    document.querySelectorAll('[data-drop]').forEach(function (zona) {
+      zona.addEventListener('dragover', function (e) { e.preventDefault(); zona.classList.add('sobre'); });
+      zona.addEventListener('dragleave', function () { zona.classList.remove('sobre'); });
+      zona.addEventListener('drop', async function (e) {
+        e.preventDefault();
+        zona.classList.remove('sobre');
+        var id = e.dataTransfer.getData('text/plain');
+        if (!id) return;
+        try {
+          await api('/api/leads/' + id, 'PATCH', { etapa: zona.dataset.drop });
+          carregar();
+        } catch (err) {
+          toast(err.message, 'erro');
+        }
+      });
+    });
+  }
+
+  function abrirModal() { document.getElementById('modal-lead').classList.remove('oculto'); }
+  function fecharModal() { document.getElementById('modal-lead').classList.add('oculto'); }
+
+  async function salvarLead() {
+    var erro = document.getElementById('erro-lead');
+    erro.textContent = '';
+    var empresa = document.getElementById('l-empresa').value.trim();
+    if (!empresa) { erro.textContent = 'Informe a empresa.'; return; }
+
+    try {
+      await api('/api/leads', 'POST', {
+        empresa: empresa,
+        contato: document.getElementById('l-contato').value,
+        telefone: document.getElementById('l-telefone').value,
+        email: document.getElementById('l-email').value || null,
+        valor_estimado: Number(document.getElementById('l-valor').value) || 0,
+        etapa: document.getElementById('l-etapa').value
+      });
+      fecharModal();
+      toast('Lead criado', 'ok');
+      carregar();
+    } catch (e) {
+      erro.textContent = e.message;
+    }
+  }
+
+  carregar();
+</script>
+{% endblock %}

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Entrar — Exacte CRM</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script>
+    (function () {
+      var salvo = localStorage.getItem('exacte.tema');
+      if (salvo) document.documentElement.dataset.theme = salvo;
+    })();
+  </script>
+</head>
+<body class="auth-body">
+
+<div class="auth-layout">
+  <section class="auth-lado">
+    <div class="auth-marca">
+      <span class="logo">EXACTE<span>CRM</span></span>
+      <button class="btn-icone" onclick="alternarTema()" aria-label="Alternar tema">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>
+      </button>
+    </div>
+
+    <h1 class="auth-headline">Prospecção e vendas B2B<br>em um só lugar</h1>
+    <p class="auth-texto">
+      Da captação do CNPJ ao fechamento no funil. Dados da Receita,
+      triagem em pré-validação e kanban comercial no mesmo fluxo.
+    </p>
+
+    <ul class="auth-lista">
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg> Capture leads pelo CNPJ com dados da Receita</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg> Niche por UF e cidade e envie para pré-validação</li>
+      <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg> Acompanhe o funil em kanban até o fechamento</li>
+    </ul>
+
+    <span class="auth-versao">v1.0</span>
+  </section>
+
+  <section class="auth-card-wrap">
+    <div class="auth-card">
+      <div class="abas">
+        <button class="aba ativa" data-aba="registrar">Criar conta</button>
+        <button class="aba" data-aba="entrar">Entrar</button>
+      </div>
+
+      <form id="form-registrar" class="form-aba">
+        <label>Nome completo
+          <input name="nome" required autocomplete="name">
+        </label>
+        <label>Empresa
+          <input name="empresa" autocomplete="organization">
+        </label>
+        <label>E-mail
+          <input name="email" type="email" required autocomplete="email">
+        </label>
+        <label>Senha
+          <input name="senha" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <label>Confirmar senha
+          <input name="senha2" type="password" required minlength="6" autocomplete="new-password">
+        </label>
+        <p class="erro" id="erro-registrar"></p>
+        <button type="submit" class="btn btn-primario btn-bloco">Criar conta</button>
+        <p class="rodape-card">
+          Ao continuar você concorda com os Termos e a Política de Privacidade.
+        </p>
+      </form>
+
+      <form id="form-entrar" class="form-aba oculto">
+        <label>E-mail
+          <input name="email" type="email" required autocomplete="email">
+        </label>
+        <label>Senha
+          <input name="senha" type="password" required autocomplete="current-password">
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" name="lembrar" checked> Manter conectado
+        </label>
+        <p class="erro" id="erro-entrar"></p>
+        <button type="submit" class="btn btn-primario btn-bloco">Entrar</button>
+      </form>
+    </div>
+  </section>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/static/js/app.js"></script>
+<script>
+  document.querySelectorAll('.aba').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('.aba').forEach(function (x) { x.classList.remove('ativa'); });
+      b.classList.add('ativa');
+      var alvo = b.dataset.aba;
+      document.getElementById('form-registrar').classList.toggle('oculto', alvo !== 'registrar');
+      document.getElementById('form-entrar').classList.toggle('oculto', alvo !== 'entrar');
+    });
+  });
+
+  document.getElementById('form-registrar').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var f = new FormData(e.target);
+    var erro = document.getElementById('erro-registrar');
+    erro.textContent = '';
+
+    if (f.get('senha') !== f.get('senha2')) {
+      erro.textContent = 'As senhas não coincidem.';
+      return;
+    }
+
+    try {
+      var r = await fetch('/api/auth/registrar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nome: f.get('nome'),
+          empresa: f.get('empresa'),
+          email: f.get('email'),
+          senha: f.get('senha')
+        })
+      });
+      var j = await r.json();
+      if (!r.ok) throw new Error(j.detail || 'Erro ao criar conta');
+      window.location.href = j.proximo;
+    } catch (err) {
+      erro.textContent = err.message;
+    }
+  });
+
+  document.getElementById('form-entrar').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var f = new FormData(e.target);
+    var erro = document.getElementById('erro-entrar');
+    erro.textContent = '';
+
+    try {
+      var r = await fetch('/api/auth/entrar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: f.get('email'), senha: f.get('senha') })
+      });
+      var j = await r.json();
+      if (!r.ok) throw new Error(j.detail || 'Erro ao entrar');
+      window.location.href = j.proximo;
+    } catch (err) {
+      erro.textContent = err.message;
+    }
+  });
+</script>
+</body>
+</html>

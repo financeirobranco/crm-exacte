@@ -1,0 +1,607 @@
+{% extends "base.html" %}
+{% block titulo %}Prospecção — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Prospecção{% endblock %}
+{% block subtitulo %}Listas do catálogo de CNPJ e conferência da sua carteira{% endblock %}
+
+{% block conteudo %}
+<section class="card">
+  <div class="grade-filtros">
+    <label>UF
+      <select id="uf">
+        <option value="">Selecione</option>
+        <option>AC</option><option>AL</option><option>AP</option><option>AM</option>
+        <option>BA</option><option>CE</option><option>DF</option><option>ES</option>
+        <option>GO</option><option>MA</option><option>MT</option><option>MS</option>
+        <option>MG</option><option>PA</option><option>PB</option><option>PR</option>
+        <option>PE</option><option>PI</option><option>RJ</option><option>RN</option>
+        <option>RS</option><option>RO</option><option>RR</option><option>SC</option>
+        <option>SP</option><option>SE</option><option>TO</option>
+      </select>
+    </label>
+
+    <label>Cidade
+      <select id="cidade"><option value="">Selecione a UF primeiro</option></select>
+    </label>
+
+    <label>CNAE digitado
+      <input id="cnae-livre" inputmode="numeric" maxlength="9"
+             placeholder="Ex.: 4930202 ou só 49">
+    </label>
+
+    <label>Ou escolha uma atividade
+      <select id="cnae">
+        <option value="">Nenhuma</option>
+        <option value="4930202">Transporte rodoviário de carga</option>
+        <option value="4789099">Comércio varejista</option>
+        <option value="5611201">Restaurantes e similares</option>
+        <option value="6201501">Serviços de TI</option>
+        <option value="8630504">Clínicas médicas</option>
+        <option value="8599604">Formação de condutores</option>
+        <option value="6821801">Imobiliárias</option>
+        <option value="4511101">Comércio de veículos</option>
+        <option value="4120400">Construção de edifícios</option>
+        <option value="9602501">Salões de beleza</option>
+        <option value="6920601">Contabilidade</option>
+      </select>
+    </label>
+
+    <label>Porte
+      <select id="porte">
+        <option value="">Qualquer</option>
+        <option value="MEI">MEI</option>
+        <option value="ME">ME</option>
+        <option value="EPP">EPP</option>
+        <option value="DEMAIS">Médio ou Grande</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="chips-quantidade">
+    <span class="rotulo-secao">Quantidade</span>
+    {% for q in [10, 25, 50, 100] %}
+      <button class="chip {% if q == 10 %}ativo{% endif %}" data-q="{{ q }}">{{ q }}</button>
+    {% endfor %}
+    <label class="checkbox" style="margin-left:auto">
+      <input type="checkbox" id="apenas-ativas" checked> Somente ativas
+    </label>
+  </div>
+
+  <div class="linha-botoes">
+    <button class="btn btn-primario" id="btn-gerar" onclick="gerar()">Gerar lista</button>
+    <button class="btn btn-fantasma" onclick="limparFiltros()">Limpar filtros</button>
+  </div>
+
+  <div id="progresso" class="oculto">
+    <div class="barra"><div class="barra-fill" id="barra-fill"></div></div>
+    <p class="nota" id="progresso-texto"></p>
+  </div>
+
+  <p class="erro" id="erro-pros"></p>
+  <div id="aviso-fonte" class="oculto"></div>
+</section>
+
+<section class="card oculto" id="card-base">
+  <div class="cabecalho-tabela">
+    <span class="rotulo-secao">Já na sua base</span>
+    <span class="badge" id="total-base">0</span>
+  </div>
+  <p class="nota" style="margin-top:0">
+    Empresas que já são leads seus e batem com estes filtros.
+    Não precisa prospectar de novo.
+  </p>
+  <div class="tabela-wrap">
+    <table class="tabela">
+      <thead>
+        <tr>
+          <th>CNPJ</th>
+          <th>Razão social</th>
+          <th>Município/UF</th>
+          <th>CNAE</th>
+          <th>Onde está</th>
+        </tr>
+      </thead>
+      <tbody id="corpo-base"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card oculto" id="card-resultado">
+  <div class="cabecalho-tabela">
+    <span class="rotulo-secao">Catálogo de CNPJ</span>
+    <span class="badge" id="total-lista">0</span>
+    <span class="selo-neutro" id="fonte-dados"></span>
+  </div>
+
+  <div class="tabela-wrap">
+    <table class="tabela">
+      <thead>
+        <tr>
+          <th class="col-check"><input type="checkbox" id="marcar-todos"></th>
+          <th>CNPJ</th>
+          <th>Razão social</th>
+          <th>Município/UF</th>
+          <th>CNAE</th>
+          <th>Porte</th>
+          <th>Situação</th>
+          <th>Base</th>
+        </tr>
+      </thead>
+      <tbody id="corpo-tabela"></tbody>
+    </table>
+  </div>
+
+  <div class="barra-selecao oculto" id="barra-selecao">
+    <span id="contador">0 selecionados</span>
+    <button class="btn btn-primario" onclick="enviarSelecionados()">
+      Enviar para pré-validação
+    </button>
+    <button class="btn btn-fantasma" onclick="limparSelecao()">Limpar seleção</button>
+  </div>
+</section>
+
+<section class="card">
+  <span class="rotulo-secao">Atividades recentes de prospecção</span>
+  <div id="log-prospeccao"><p class="nota">Nenhuma prospecção registrada ainda.</p></div>
+</section>
+
+<div class="modal-fundo oculto" id="modal-duplicados">
+  <div class="modal">
+    <header class="modal-topo">
+      <h2>Empresas já cadastradas</h2>
+      <button class="btn-icone" onclick="fecharDuplicados()" aria-label="Fechar">×</button>
+    </header>
+
+    <p class="nota" style="margin-top:0">
+      <span id="dq-novas">0</span> leads novos foram enviados.
+      As empresas abaixo já existem na sua base:
+    </p>
+
+    <div id="dq-lista"></div>
+
+    <p class="nota">
+      Reimportar move o lead de volta para "Recebidos" na pré-validação,
+      mantendo o mesmo registro e registrando a etapa anterior no histórico.
+    </p>
+
+    <footer class="modal-rodape">
+      <div class="linha-botoes">
+        <button class="btn btn-fantasma" onclick="marcarTodosDuplicados()">
+          Marcar todos
+        </button>
+        <button class="btn btn-fantasma" onclick="fecharDuplicados()">Fechar</button>
+        <button class="btn btn-primario" onclick="reimportarSelecionados()">
+          Reimportar selecionados
+        </button>
+      </div>
+    </footer>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var leads = [];
+  var quantidade = 10;
+  var existentes = {};
+  var duplicadosCache = [];
+
+  var ROTULO_PRE = {
+    recebido: 'Recebidos', analise: 'Em análise', aprovado: 'Aprovados'
+  };
+  var ROTULO_ETAPA = {
+    novo: 'Novo', contato: 'Contato', qualificado: 'Qualificado',
+    proposta: 'Proposta', negociacao: 'Negociação',
+    ganho: 'Ganho', perdido: 'Perdido'
+  };
+
+  document.querySelectorAll('[data-q]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('[data-q]').forEach(function (x) {
+        x.classList.remove('ativo');
+      });
+      b.classList.add('ativo');
+      quantidade = Number(b.dataset.q);
+    });
+  });
+
+  document.getElementById('uf').addEventListener('change', async function () {
+    var uf = this.value;
+    var sel = document.getElementById('cidade');
+
+    if (!uf) {
+      sel.innerHTML = '<option value="">Selecione a UF primeiro</option>';
+      return;
+    }
+
+    sel.innerHTML = '<option value="">Carregando...</option>';
+
+    try {
+      var r = await fetch(
+        'https://servicodados.ibge.gov.br/api/v1/localidades/estados/'
+        + uf + '/municipios'
+      );
+      if (!r.ok) throw new Error('falha ibge');
+
+      var lista = await r.json();
+      lista.sort(function (a, b) { return a.nome.localeCompare(b.nome); });
+
+      sel.innerHTML = '<option value="">Todas as cidades</option>' +
+        lista.map(function (m) {
+          return '<option value="' + m.id + '" data-nome="' +
+            esc(m.nome) + '">' + esc(m.nome) + '</option>';
+        }).join('');
+    } catch (e) {
+      var input = document.createElement('input');
+      input.id = 'cidade';
+      input.placeholder = 'Digite a cidade';
+      sel.replaceWith(input);
+    }
+  });
+
+  async function gerar() {
+    var erro = document.getElementById('erro-pros');
+    var aviso = document.getElementById('aviso-fonte');
+    var uf = document.getElementById('uf').value;
+    erro.textContent = '';
+    aviso.className = 'oculto';
+    aviso.innerHTML = '';
+
+    if (!uf) {
+      erro.textContent = 'Escolha uma UF antes de gerar.';
+      return;
+    }
+
+    var cnaeDigitado = document.getElementById('cnae-livre').value.replace(/\D/g, '');
+    if (cnaeDigitado && cnaeDigitado.length < 3) {
+      erro.textContent = 'Digite ao menos 3 dígitos do CNAE.';
+      return;
+    }
+
+    var cidadeEl = document.getElementById('cidade');
+    var cidadeNome = '';
+    var cidadeIbge = '';
+
+    if (cidadeEl && cidadeEl.tagName === 'SELECT') {
+      var opt = cidadeEl.options[cidadeEl.selectedIndex];
+      cidadeIbge = cidadeEl.value || '';
+      cidadeNome = (opt && opt.dataset && opt.dataset.nome) ? opt.dataset.nome : '';
+    } else if (cidadeEl) {
+      cidadeNome = cidadeEl.value.trim();
+    }
+
+    var cnae = cnaeDigitado || document.getElementById('cnae').value;
+    var porte = document.getElementById('porte').value;
+
+    var prog = document.getElementById('progresso');
+    var fill = document.getElementById('barra-fill');
+    var texto = document.getElementById('progresso-texto');
+    var btn = document.getElementById('btn-gerar');
+
+    prog.classList.remove('oculto');
+    fill.style.width = '8%';
+    texto.textContent = 'Consultando ' + (cidadeNome || uf) + '/' + uf + '...';
+    btn.disabled = true;
+
+    var passos = 8;
+    var timer = setInterval(function () {
+      passos = Math.min(90, passos + 9);
+      fill.style.width = passos + '%';
+    }, 250);
+
+    try {
+      var r = await api('/api/prospeccao/gerar', 'POST', {
+        uf: uf,
+        cidade: cidadeNome || null,
+        cidade_ibge: cidadeIbge || null,
+        cnae: cnae || null,
+        porte: porte || null,
+        quantidade: quantidade,
+        apenas_ativas: document.getElementById('apenas-ativas').checked
+      });
+
+      clearInterval(timer);
+      fill.style.width = '100%';
+      leads = r.empresas || [];
+
+      if (r.aviso) {
+        aviso.className = 'aviso-inline';
+        aviso.innerHTML = '<strong>Sem resultados na fonte:</strong> ' +
+          esc(r.aviso);
+      }
+
+      document.getElementById('fonte-dados').textContent =
+        r.fonte || 'catálogo sem dados';
+      document.getElementById('total-lista').textContent = leads.length;
+
+      renderBase(r.da_base || []);
+      await verificarExistentes();
+      renderTabela();
+      carregarLog();
+
+      var temBase = (r.da_base || []).length > 0;
+      document.getElementById('card-resultado').classList.remove('oculto');
+
+      if (!leads.length && temBase) {
+        erro.textContent = '';
+      } else if (!leads.length) {
+        erro.textContent = 'Nenhuma empresa encontrada para estes filtros.';
+      }
+
+      setTimeout(function () { prog.classList.add('oculto'); }, 400);
+    } catch (e) {
+      clearInterval(timer);
+      prog.classList.add('oculto');
+      erro.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderBase(lista) {
+    var card = document.getElementById('card-base');
+    var corpo = document.getElementById('corpo-base');
+
+    document.getElementById('total-base').textContent = lista.length;
+
+    if (!lista.length) {
+      card.classList.add('oculto');
+      corpo.innerHTML = '';
+      return;
+    }
+
+    corpo.innerHTML = lista.map(function (l) {
+      return '<tr>' +
+        '<td class="mono">' + esc(l.cnpj_formatado || l.cnpj || '—') + '</td>' +
+        '<td>' + esc(l.razao_social || '—') + '</td>' +
+        '<td>' + esc(l.municipio || '—') + '/' + esc(l.uf || '—') + '</td>' +
+        '<td class="mono">' + esc(l.cnae_principal || '—') + '</td>' +
+        '<td><span class="selo-neutro">' + esc(l.onde_esta) + '</span></td>' +
+        '</tr>';
+    }).join('');
+
+    card.classList.remove('oculto');
+  }
+
+  async function verificarExistentes() {
+    existentes = {};
+    if (!leads.length) return;
+
+    try {
+      var r = await api('/api/prospeccao/verificar', 'POST', {
+        cnpjs: leads.map(function (l) { return l.cnpj; })
+      });
+      (r.existentes || []).forEach(function (e) { existentes[e.cnpj] = e; });
+    } catch (e) {
+      /* conveniência: não bloqueia o fluxo */
+    }
+  }
+
+  function seloBase(l) {
+    var e = existentes[l.cnpj];
+    if (!e) return '<span class="badge-sit ok">Novo</span>';
+
+    var onde = e.local === 'pre-validacao'
+      ? (ROTULO_PRE[e.etapa] || e.etapa)
+      : (ROTULO_ETAPA[e.etapa] || e.etapa);
+
+    return '<span class="badge-sit base" title="' +
+      esc(onde + ' desde ' + dataBR(e.desde)) + '">Já na base</span>';
+  }
+
+  function renderTabela() {
+    var corpo = document.getElementById('corpo-tabela');
+
+    if (!leads.length) {
+      corpo.innerHTML =
+        '<tr><td colspan="8" class="vazio">O catálogo não retornou empresas.</td></tr>';
+      atualizarSelecao();
+      return;
+    }
+
+    corpo.innerHTML = leads.map(function (l, i) {
+      var titulo = l.cnae_descricao ? ' title="' + esc(l.cnae_descricao) + '"' : '';
+      var duplicado = existentes[l.cnpj] ? ' linha-duplicada' : '';
+
+      return '<tr class="' + duplicado.trim() + '">' +
+        '<td class="col-check"><input type="checkbox" class="check-linha" data-i="' + i + '"></td>' +
+        '<td class="mono">' + esc(l.cnpj_formatado || l.cnpj) + '</td>' +
+        '<td>' + esc(l.razao_social || '—') + '</td>' +
+        '<td>' + esc(l.municipio || '—') + '/' + esc(l.uf || '—') + '</td>' +
+        '<td class="mono"' + titulo + '>' + esc(l.cnae_principal || '—') + '</td>' +
+        '<td>' + esc(l.porte || '—') + '</td>' +
+        '<td><span class="badge-sit ' +
+          (String(l.situacao || '').toUpperCase().indexOf('ATIVA') === 0
+            ? 'ok' : 'ruim') +
+          '">' + esc(l.situacao || '—') + '</span></td>' +
+        '<td>' + seloBase(l) + '</td>' +
+        '</tr>';
+    }).join('');
+
+    corpo.querySelectorAll('.check-linha').forEach(function (c) {
+      c.addEventListener('change', atualizarSelecao);
+    });
+
+    var mestre = document.getElementById('marcar-todos');
+    mestre.checked = false;
+    mestre.indeterminate = false;
+    atualizarSelecao();
+  }
+
+  document.getElementById('marcar-todos').addEventListener('change', function () {
+    var marcar = this.checked;
+    document.querySelectorAll('.check-linha').forEach(function (c) {
+      c.checked = marcar;
+    });
+    atualizarSelecao();
+  });
+
+  function atualizarSelecao() {
+    var total = document.querySelectorAll('.check-linha').length;
+    var marcados = document.querySelectorAll('.check-linha:checked').length;
+    var mestre = document.getElementById('marcar-todos');
+
+    mestre.checked = total > 0 && marcados === total;
+    mestre.indeterminate = marcados > 0 && marcados < total;
+
+    document.getElementById('contador').textContent =
+      marcados + ' de ' + total + ' selecionados';
+
+    document.getElementById('barra-selecao')
+      .classList.toggle('oculto', marcados === 0);
+  }
+
+  function limparSelecao() {
+    document.querySelectorAll('.check-linha').forEach(function (c) {
+      c.checked = false;
+    });
+    var mestre = document.getElementById('marcar-todos');
+    mestre.checked = false;
+    mestre.indeterminate = false;
+    atualizarSelecao();
+  }
+
+  function selecionados() {
+    var escolhidos = [];
+    document.querySelectorAll('.check-linha:checked').forEach(function (c) {
+      var l = leads[Number(c.dataset.i)];
+      if (l) escolhidos.push(l);
+    });
+    return escolhidos;
+  }
+
+  async function enviarSelecionados() {
+    var escolhidos = selecionados();
+    if (!escolhidos.length) return;
+
+    try {
+      var r = await api('/api/prospeccao/enviar', 'POST', { leads: escolhidos });
+      limparSelecao();
+      await verificarExistentes();
+      renderTabela();
+      carregarLog();
+
+      if (r.invalidos && r.invalidos.length) {
+        toast(r.invalidos.length + ' CNPJ(s) inválido(s) descartados', 'aviso');
+      }
+
+      if (r.duplicados && r.duplicados.length) {
+        abrirModalDuplicados(r.duplicados, r.criados);
+      } else if (r.criados) {
+        toast(r.criados + ' leads enviados para pré-validação', 'ok');
+      } else {
+        toast('Nenhum lead novo para enviar', 'aviso');
+      }
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  function abrirModalDuplicados(lista, novas) {
+    duplicadosCache = lista;
+    document.getElementById('dq-novas').textContent = novas || 0;
+
+    document.getElementById('dq-lista').innerHTML = lista.map(function (d, i) {
+      var onde = d.local === 'pre-validacao'
+        ? (ROTULO_PRE[d.etapa] || d.etapa)
+        : (ROTULO_ETAPA[d.etapa] || d.etapa);
+
+      return '<label class="checkbox" style="display:flex;gap:10px;' +
+        'padding:8px 0;border-bottom:1px solid var(--border);align-items:flex-start">' +
+        '<input type="checkbox" class="dq-check" data-i="' + i + '">' +
+        '<span style="flex:1">' +
+          '<strong style="display:block;font-size:13px">' +
+            esc(d.razao_social) + '</strong>' +
+          '<span class="pequeno mono">' + esc(d.cnpj_formatado) + '</span>' +
+          '<span class="pequeno" style="display:block">' + esc(onde) +
+            ' · desde ' + esc(dataBR(d.desde)) +
+            (d.valor_estimado ? ' · ' + brl(d.valor_estimado) : '') +
+          '</span>' +
+        '</span></label>';
+    }).join('');
+
+    document.getElementById('modal-duplicados').classList.remove('oculto');
+  }
+
+  function fecharDuplicados() {
+    document.getElementById('modal-duplicados').classList.add('oculto');
+  }
+
+  function marcarTodosDuplicados() {
+    document.querySelectorAll('.dq-check').forEach(function (c) {
+      c.checked = true;
+    });
+  }
+
+  async function reimportarSelecionados() {
+    var ids = [];
+    document.querySelectorAll('.dq-check:checked').forEach(function (c) {
+      ids.push(duplicadosCache[Number(c.dataset.i)].lead_id);
+    });
+
+    if (!ids.length) {
+      toast('Selecione ao menos uma empresa', 'aviso');
+      return;
+    }
+
+    try {
+      var r = await api('/api/prospeccao/reimportar', 'POST', { lead_ids: ids });
+      toast(r.reabertos + ' lead(s) reabertos em Recebidos', 'ok');
+      fecharDuplicados();
+      await verificarExistentes();
+      renderTabela();
+      carregarLog();
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  function limparFiltros() {
+    document.getElementById('uf').value = '';
+    document.getElementById('cidade').innerHTML =
+      '<option value="">Selecione a UF primeiro</option>';
+    document.getElementById('cnae').value = '';
+    document.getElementById('cnae-livre').value = '';
+    document.getElementById('porte').value = '';
+    document.getElementById('erro-pros').textContent = '';
+    document.getElementById('aviso-fonte').className = 'oculto';
+    document.getElementById('card-resultado').classList.add('oculto');
+    document.getElementById('card-base').classList.add('oculto');
+    leads = [];
+    existentes = {};
+  }
+
+  async function carregarLog() {
+    var el = document.getElementById('log-prospeccao');
+
+    try {
+      var r = await api('/api/atividades?tipo=prospeccao', 'GET');
+      var lista = (r.atividades || []).slice(0, 8);
+
+      if (!lista.length) {
+        el.innerHTML = '<p class="nota">Nenhuma prospecção registrada ainda.</p>';
+        return;
+      }
+
+      el.innerHTML = lista.map(function (a) {
+        var vazio = /^0 no catálogo/.test(a.descricao || '');
+        var d = new Date(a.criado_em);
+        var quando = d.toLocaleDateString('pt-BR') + ' ' +
+          d.toLocaleTimeString('pt-BR').slice(0, 5);
+
+        return '<div class="atividade">' +
+          '<span class="atividade-tipo">Prospecção</span>' +
+          '<div><strong>' + esc(a.titulo) + '</strong>' +
+          '<p class="pequeno">' + esc(a.descricao || '—') + '</p></div>' +
+          '<span class="pequeno">' + esc(quando) + '</span>' +
+          '<span class="badge-sit ' + (vazio ? 'ruim' : 'ok') + '">' +
+          (vazio ? 'Sem catálogo' : 'Concluído') + '</span>' +
+          '</div>';
+      }).join('');
+    } catch (e) {
+      el.innerHTML = '<p class="nota">Não foi possível carregar o histórico.</p>';
+    }
+  }
+
+  carregarLog();
+</script>
+{% endblock %}

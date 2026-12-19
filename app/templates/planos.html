@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block titulo %}Planos — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Escolha seu plano{% endblock %}
+{% block subtitulo %}Cancele quando quiser. Sem fidelidade.{% endblock %}
+
+{% block conteudo %}
+<div class="grade-planos">
+  {% for chave, p in planos.items() %}
+  <article class="card plano {% if p.destaque %}destaque{% endif %}">
+    {% if p.destaque %}<span class="selo-destaque">Mais escolhido</span>{% endif %}
+    <h2>{{ p.nome }}</h2>
+    <div class="preco">
+      <span class="moeda">R$</span>
+      <span class="valor">{{ '%.2f'|format(p.por_mes)|replace('.', ',') }}</span>
+      <span class="ciclo">/mês</span>
+    </div>
+    <p class="total">R$ {{ '%.2f'|format(p.valor)|replace('.', ',') }} a cada {{ p.meses }}
+      {{ 'mês' if p.meses == 1 else 'meses' }}</p>
+    {% if p.desconto %}
+      <span class="selo-ok">Economize {{ p.desconto }}%</span>
+    {% else %}
+      <span class="selo-neutro">Sem desconto</span>
+    {% endif %}
+    <ul class="recursos">
+      {% for r in p.recursos %}<li>{{ r }}</li>{% endfor %}
+    </ul>
+    <button class="btn btn-primario btn-bloco" onclick="escolherPlano('{{ chave }}')">
+      Continuar com {{ p.nome }}
+    </button>
+  </article>
+  {% endfor %}
+</div>
+
+<p class="nota">
+  <a href="/captacao" onclick="event.preventDefault(); iniciarTrial();">
+    Continuar no período de teste de {{ trial_dias }} dias
+  </a>
+</p>
+
+<!-- Modal de checkout -->
+<div class="modal-fundo oculto" id="modal-checkout">
+  <div class="modal">
+    <header class="modal-topo">
+      <h2>Confirmar assinatura</h2>
+      <button class="btn-icone" onclick="fecharCheckout()" aria-label="Fechar">×</button>
+    </header>
+
+    <div class="checkout-grade">
+      <div class="checkout-resumo">
+        <span class="rotulo-secao">Resumo</span>
+        <dl class="resumo-lista">
+          <div><dt>Plano</dt><dd id="co-plano">—</dd></div>
+          <div><dt>Ciclo</dt><dd id="co-ciclo">—</dd></div>
+          <div><dt>Valor por mês</dt><dd id="co-mes">—</dd></div>
+          <div><dt>Total</dt><dd id="co-total">—</dd></div>
+          <div><dt>Próximo vencimento</dt><dd id="co-venc">—</dd></div>
+        </dl>
+      </div>
+
+      <div class="checkout-pagamento">
+        <span class="rotulo-secao">Pagamento</span>
+        <div class="abas abas-mini">
+          <button class="aba ativa" data-pag="pix">PIX</button>
+          <button class="aba" data-pag="cartao">Cartão</button>
+          <button class="aba" data-pag="boleto">Boleto</button>
+        </div>
+
+        <div id="pag-pix">
+          <div class="qr-fake" aria-label="QR code de demonstração"></div>
+          <label>Código PIX
+            <input readonly value="00020126580014BR.GOV.BCB.PIX0136exacte-demo-0000000000">
+          </label>
+        </div>
+
+        <div id="pag-cartao" class="oculto">
+          <label>Número do cartão <input id="cc-num" inputmode="numeric" maxlength="19" placeholder="0000 0000 0000 0000"></label>
+          <label>Nome impresso <input id="cc-nome"></label>
+          <div class="linha-2">
+            <label>Validade <input id="cc-val" maxlength="5" placeholder="MM/AA"></label>
+            <label>CVV <input id="cc-cvv" maxlength="4" inputmode="numeric"></label>
+          </div>
+        </div>
+
+        <div id="pag-boleto" class="oculto">
+          <p class="nota">Vencimento em 3 dias úteis.</p>
+          <button class="btn btn-secundario btn-bloco" type="button">Gerar boleto</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="modal-rodape">
+      <span class="selo-neutro">Ambiente de demonstração — nenhuma cobrança é realizada</span>
+      <button class="btn btn-primario" onclick="confirmarAssinatura()">Confirmar assinatura</button>
+    </footer>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var planoAtual = null;
+  var PLANOS = {{ planos|tojson }};
+
+  function escolherPlano(chave) {
+    planoAtual = chave;
+    var p = PLANOS[chave];
+    document.getElementById('co-plano').textContent = p.nome;
+    document.getElementById('co-ciclo').textContent = p.meses + (p.meses === 1 ? ' mês' : ' meses');
+    document.getElementById('co-mes').textContent = 'R$ ' + p.por_mes.toFixed(2).replace('.', ',');
+    document.getElementById('co-total').textContent = 'R$ ' + p.valor.toFixed(2).replace('.', ',');
+
+    var venc = new Date();
+    venc.setDate(venc.getDate() + 30 * p.meses);
+    document.getElementById('co-venc').textContent = venc.toLocaleDateString('pt-BR');
+
+    document.getElementById('modal-checkout').classList.remove('oculto');
+  }
+
+  function fecharCheckout() {
+    document.getElementById('modal-checkout').classList.add('oculto');
+  }
+
+  document.querySelectorAll('[data-pag]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('[data-pag]').forEach(function (x) { x.classList.remove('ativa'); });
+      b.classList.add('ativa');
+      ['pix', 'cartao', 'boleto'].forEach(function (k) {
+        document.getElementById('pag-' + k).classList.toggle('oculto', k !== b.dataset.pag);
+      });
+    });
+  });
+
+  async function confirmarAssinatura() {
+    if (!planoAtual) return;
+    try {
+      await api('/api/assinatura', 'POST', { plano: planoAtual, metodo: 'pix' });
+      toast('Assinatura ativada', 'ok');
+      setTimeout(function () { window.location.href = '/captacao'; }, 700);
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  async function iniciarTrial() {
+    try {
+      await api('/api/assinatura', 'POST', { plano: 'trial' });
+      window.location.href = '/captacao';
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+</script>
+{% endblock %}

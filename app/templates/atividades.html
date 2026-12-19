@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block titulo %}Atividades — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Atividades{% endblock %}
+{% block subtitulo %}Histórico completo do que aconteceu na sua conta{% endblock %}
+
+{% block conteudo %}
+<section class="card">
+  <div class="chips-filtro">
+    {% for valor, rotulo in [('todas', 'Todas'), ('captacao', 'Captações'), ('prospeccao', 'Prospecções'), ('movimentacao', 'Movimentações'), ('assinatura', 'Assinaturas')] %}
+      <button class="chip {% if valor == 'todas' %}ativo{% endif %}" data-tipo="{{ valor }}">{{ rotulo }}</button>
+    {% endfor %}
+  </div>
+  <input type="search" id="busca" placeholder="Buscar por empresa ou descrição" class="busca-larga">
+</section>
+
+<div id="timeline"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var tipoAtual = 'todas';
+  var cache = [];
+
+  document.querySelectorAll('[data-tipo]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('[data-tipo]').forEach(function (x) { x.classList.remove('ativo'); });
+      b.classList.add('ativo');
+      tipoAtual = b.dataset.tipo;
+      carregar();
+    });
+  });
+
+  document.getElementById('busca').addEventListener('input', render);
+
+  async function carregar() {
+    try {
+      var r = await api('/api/atividades?tipo=' + tipoAtual, 'GET');
+      cache = r.atividades;
+      render();
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  function render() {
+    var termo = document.getElementById('busca').value.toLowerCase();
+    var lista = cache.filter(function (a) {
+      if (!termo) return true;
+      return ((a.titulo || '') + (a.descricao || '') + (a.empresa || '')).toLowerCase().includes(termo);
+    });
+
+    if (!lista.length) {
+      document.getElementById('timeline').innerHTML =
+        '<div class="card vazio"><p>Nenhuma atividade encontrada para este filtro.</p></div>';
+      return;
+    }
+
+    var grupos = {};
+    lista.forEach(function (a) {
+      var d = new Date(a.criado_em);
+      var chave = d.toDateString();
+      (grupos[chave] = grupos[chave] || []).push(a);
+    });
+
+    var html = '';
+    Object.keys(grupos).forEach(function (chave) {
+      var d = new Date(chave);
+      html += '<h3 class="separador-dia">' + rotuloDia(d) + '</h3>';
+      grupos[chave].forEach(function (a) {
+        html += '<div class="card atividade">' +
+          '<span class="atividade-tipo">' + a.tipo + '</span>' +
+          '<div><strong>' + a.titulo + '</strong>' +
+          (a.descricao ? '<p class="pequeno">' + a.descricao + '</p>' : '') +
+          (a.empresa ? '<p class="pequeno">' + a.empresa + '</p>' : '') + '</div>' +
+          '<span class="pequeno">' + new Date(a.criado_em).toLocaleTimeString('pt-BR').slice(0, 5) + '</span>' +
+          '</div>';
+      });
+    });
+
+    document.getElementById('timeline').innerHTML = html;
+  }
+
+  function rotuloDia(d) {
+    var hoje = new Date();
+    var ontem = new Date();
+    ontem.setDate(hoje.getDate() - 1);
+    if (d.toDateString() === hoje.toDateString()) return 'Hoje';
+    if (d.toDateString() === ontem.toDateString()) return 'Ontem';
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+  }
+
+  carregar();
+</script>
+{% endblock %}

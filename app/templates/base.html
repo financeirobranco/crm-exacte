@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block titulo %}Exacte CRM{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script>
+    (function () {
+      var salvo = localStorage.getItem('exacte.tema');
+      if (salvo) document.documentElement.dataset.theme = salvo;
+    })();
+  </script>
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-topo">
+      <a href="/kanban" class="logo">EXACTE<span>CRM</span></a>
+    </div>
+
+    <nav class="nav">
+      {% set atual = request.url.path %}
+      <a class="nav-item {% if atual == '/kanban' %}ativo{% endif %}" href="/kanban">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>
+        Kanban de vendas
+        {% if kanban_total %}<span class="badge">{{ kanban_total }}</span>{% endif %}
+      </a>
+      <a class="nav-item {% if atual == '/pre-validacao' %}ativo{% endif %}" href="/pre-validacao">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 12l2 2 4-4M12 3l8 4v6c0 5-3.5 8-8 8s-8-3-8-8V7l8-4z"/></svg>
+        Pré-validação
+        {% if pendentes %}<span class="badge">{{ pendentes }}</span>{% endif %}
+      </a>
+      <a class="nav-item {% if atual == '/captacao' %}ativo{% endif %}" href="/captacao">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
+        Captação por CNPJ
+      </a>
+      <a class="nav-item {% if atual == '/prospeccao' %}ativo{% endif %}" href="/prospeccao">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h18M6 9h12M10 14h4M12 19h0"/></svg>
+        Prospecção
+      </a>
+      <a class="nav-item {% if atual == '/metas' %}ativo{% endif %}" href="/metas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6-6"/></svg>
+        Metas
+      </a>
+      <a class="nav-item {% if atual == '/atividades' %}ativo{% endif %}" href="/atividades">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        Atividades
+      </a>
+      {% if usuario and usuario.papel.value == 'admin' %}
+      <a class="nav-item {% if atual == '/admin' %}ativo{% endif %}" href="/admin">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+        Admin e assinaturas
+      </a>
+      {% endif %}
+    </nav>
+
+    <div class="sidebar-rodape">
+      <a class="nav-item {% if atual == '/configuracoes' %}ativo{% endif %}" href="/configuracoes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 00-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 00-1.7-1L14.5 3h-5l-.4 2.6a7 7 0 00-1.7 1l-2.3-1-2 3.4L2.1 11a7 7 0 000 2l-2 1.5 2 3.4 2.3-1a7 7 0 001.7 1l.4 2.6h5l.4-2.6a7 7 0 001.7-1l2.3 1 2-3.4-2-1.5a7 7 0 00.1-1z"/></svg>
+        Configurações
+      </a>
+
+      {% if usuario %}
+      <div class="plano-card">
+        <span class="plano-rotulo">Plano atual</span>
+        <strong>{{ planos[usuario.plano].nome if usuario.plano in planos else 'Trial' }}</strong>
+        <a href="/planos" class="plano-link">Alterar plano</a>
+      </div>
+      <div class="usuario-bloco">
+        <div class="avatar">{{ usuario.iniciais }}</div>
+        <div class="usuario-info">
+          <span class="usuario-nome">{{ usuario.nome }}</span>
+          <span class="usuario-empresa">{{ usuario.empresa or usuario.email }}</span>
+        </div>
+      </div>
+      <button class="btn btn-fantasma btn-bloco" onclick="sair()">Sair</button>
+      {% endif %}
+    </div>
+  </aside>
+
+  <div class="conteudo">
+    <header class="topbar">
+      <button class="btn-icone menu-btn" onclick="alternarSidebar()" aria-label="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="topbar-titulo">
+        <h1>{% block titulo_pagina %}Exacte CRM{% endblock %}</h1>
+        <p>{% block subtitulo %}{% endblock %}</p>
+      </div>
+      <div class="topbar-acoes">
+        <div class="busca">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z"/></svg>
+          <input type="search" id="busca-global" placeholder="Buscar empresa, CNPJ ou cidade">
+        </div>
+        <button class="btn-icone" onclick="alternarTema()" aria-label="Alternar tema">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>
+        </button>
+        {% if usuario %}<div class="avatar avatar-sm">{{ usuario.iniciais }}</div>{% endif %}
+      </div>
+    </header>
+
+    <main class="pagina">
+      {% block conteudo %}{% endblock %}
+    </main>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="/static/js/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

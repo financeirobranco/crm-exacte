@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block titulo %}Pré-validação — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Pré-validação{% endblock %}
+{% block subtitulo %}Triagem dos leads antes de entrar no funil comercial{% endblock %}
+
+{% block conteudo %}
+<div class="kanban" id="kanban">
+  {% for chave, titulo, cor in [('recebido', 'Recebidos', 'cinza'), ('analise', 'Em análise', 'ambar'), ('aprovado', 'Aprovados', 'verde')] %}
+  <section class="coluna" data-coluna="{{ chave }}">
+    <header class="coluna-topo cor-{{ cor }}">
+      <span>{{ titulo }}</span>
+      <span class="badge" id="cont-{{ chave }}">0</span>
+    </header>
+    <div class="coluna-corpo" data-drop="{{ chave }}"></div>
+  </section>
+  {% endfor %}
+</div>
+
+<div class="modal-fundo oculto" id="modal-detalhe">
+  <div class="modal">
+    <header class="modal-topo">
+      <h2 id="d-titulo">Detalhes do lead</h2>
+      <button class="btn-icone" onclick="fecharDetalhe()" aria-label="Fechar">×</button>
+    </header>
+
+    <div id="d-corpo"></div>
+
+    <footer class="modal-rodape">
+      <label style="margin:0">Etapa
+        <select id="d-etapa">
+          <option value="recebido">Recebidos</option>
+          <option value="analise">Em análise</option>
+          <option value="aprovado">Aprovados</option>
+        </select>
+      </label>
+      <div class="linha-botoes">
+        <button class="btn btn-fantasma" onclick="fecharDetalhe()">Fechar</button>
+        <button class="btn btn-primario" onclick="salvarEtapa()">Salvar etapa</button>
+      </div>
+    </footer>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var esc = (typeof window.esc === 'function') ? window.esc : function (valor) {
+    return String(valor == null ? '' : valor).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+
+  function dadoLinha(rotulo, valor) {
+    var v = (valor === null || valor === undefined || valor === '') ? '—' : valor;
+    return '<div class="dado-linha"><span>' + esc(rotulo) + '</span>' +
+      '<strong>' + esc(v) + '</strong></div>';
+  }
+
+  function blocoTitulo(txt) {
+    return '<span class="rotulo-secao" style="margin-top:16px;display:block">' +
+      esc(txt) + '</span>';
+  }
+
+  var dados = { recebido: [], analise: [], aprovado: [] };
+  var ROTULO = { recebido: 'Recebidos', analise: 'Em análise', aprovado: 'Aprovados' };
+  var leadAberto = null;
+  var arrastou = false;
+
+  async function carregar() {
+    try {
+      var r = await api('/api/pre-validacao', 'GET');
+      dados = r.colunas;
+      render();
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  function card(l) {
+    var acoes = '';
+    if (l.pre_etapa === 'aprovado') {
+      acoes = '<button class="btn btn-primario btn-mini" ' +
+        'onclick="event.stopPropagation();enviarKanban(\'' + l.id + '\')">Enviar ao Kanban</button>';
+    }
+
+    return '<article class="card-lead" draggable="true" data-id="' + l.id + '" ' +
+      'onclick="abrirDetalhe(\'' + l.id + '\')">' +
+      '<strong>' + esc(l.razao_social || l.empresa || '—') + '</strong>' +
+      '<span class="mono pequeno">' + esc(l.cnpj_formatado || '—') + '</span>' +
+      '<span class="pequeno">' + esc(l.municipio || '—') + '/' + esc(l.uf || '—') +
+        ' · ' + esc(l.cnae_principal || '—') + '</span>' +
+      '<span class="pequeno">' + esc(l.email || l.telefone || 'sem contato') + '</span>' +
+      '<div class="linha-badges">' +
+        '<span class="badge-sit ' + (l.situacao_cadastral === 'ATIVA' ? 'ok' : 'ruim') + '">' +
+          esc(l.situacao_cadastral || '—') + '</span>' +
+        '<span class="selo-neutro">' + esc(l.origem) + '</span>' +
+        (l.valor_estimado ? '<span class="valor">' + brl(l.valor_estimado) + '</span>' : '') +
+      '</div>' + acoes + '</article>';
+  }
+
+  function render() {
+    ['recebido', 'analise', 'aprovado'].forEach(function (chave) {
+      var lista = dados[chave] || [];
+      document.getElementById('cont-' + chave).textContent = lista.length;
+      var corpo = document.querySelector('[data-drop="' + chave + '"]');
+      corpo.innerHTML = lista.length
+        ? lista.map(card).join('')
+        : '<p class="vazio-coluna">Nenhum lead aqui.</p>';
+      ligarDrag(corpo);
+    });
+  }
+
+  function ligarDrag(corpo) {
+    corpo.querySelectorAll('.card-lead').forEach(function (c) {
+      c.addEventListener('dragstart', function (e) {
+        arrastou = true;
+        e.dataTransfer.setData('text/plain', c.dataset.id);
+        c.classList.add('arrastando');
+      });
+      c.addEventListener('dragend', function () {
+        c.classList.remove('arrastando');
+        setTimeout(function () { arrastou = false; }, 150);
+      });
+    });
+  }
+
+  document.querySelectorAll('[data-drop]').forEach(function (zona) {
+    zona.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      zona.classList.add('sobre');
+    });
+    zona.addEventListener('dragleave', function () {
+      zona.classList.remove('sobre');
+    });
+    zona.addEventListener('drop', async function (e) {
+      e.preventDefault();
+      zona.classList.remove('sobre');
+      var id = e.dataTransfer.getData('text/plain');
+      if (!id) return;
+      try {
+        await api('/api/leads/' + id, 'PATCH', { pre_etapa: zona.dataset.drop });
+        carregar();
+      } catch (err) {
+        toast(err.message, 'erro');
+      }
+    });
+  });
+
+  async function abrirDetalhe(id) {
+    if (arrastou) return;
+
+    try {
+      var l = await api('/api/leads/' + id, 'GET');
+      leadAberto = l;
+
+      document.getElementById('d-titulo').textContent =
+        l.razao_social || l.empresa || 'Lead';
+      document.getElementById('d-etapa').value = l.pre_etapa || 'recebido';
+
+      var html = '';
+
+      html += blocoTitulo('Identificação') +
+        dadoLinha('CNPJ', l.cnpj_formatado) +
+        dadoLinha('Razão social', l.razao_social) +
+        dadoLinha('Nome fantasia', l.nome_fantasia) +
+        dadoLinha('Situação cadastral', l.situacao_cadastral) +
+        dadoLinha('Data de abertura', l.data_abertura) +
+        dadoLinha('Capital social', l.capital_social != null ? brl(l.capital_social) : null);
+
+      html += blocoTitulo('Atividade') +
+        dadoLinha('CNAE principal', l.cnae_principal) +
+        dadoLinha('Descrição', l.cnae_descricao);
+
+      html += blocoTitulo('Endereço') +
+        dadoLinha('Logradouro', l.endereco) +
+        dadoLinha('CEP', l.cep) +
+        dadoLinha('Município/UF', (l.municipio || '—') + '/' + (l.uf || '—'));
+
+      html += blocoTitulo('Contato') +
+        dadoLinha('E-mail', l.email) +
+        dadoLinha('Telefone', l.telefone);
+
+      html += blocoTitulo('Oportunidade e triagem') +
+        dadoLinha('Valor estimado', brl(l.valor_estimado || 0)) +
+        dadoLinha('Origem', l.origem) +
+        dadoLinha('Etapa atual', ROTULO[l.pre_etapa] || l.pre_etapa) +
+        dadoLinha('Entrou em', dataBR(l.criado_em)) +
+        dadoLinha('Última atualização', dataBR(l.atualizado_em));
+
+      if ((l.socios || []).length) {
+        html += blocoTitulo('Quadro societário') +
+          l.socios.map(function (s) {
+            return dadoLinha(s.nome || '—',
+              (s.qualificacao || '') + (s.entrada ? ' · ' + s.entrada : ''));
+          }).join('');
+      }
+
+      if (l.observacoes) {
+        html += blocoTitulo('Observações') + dadoLinha('Nota', l.observacoes);
+      }
+
+      document.getElementById('d-corpo').innerHTML = html;
+      document.getElementById('modal-detalhe').classList.remove('oculto');
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  function fecharDetalhe() {
+    leadAberto = null;
+    document.getElementById('modal-detalhe').classList.add('oculto');
+  }
+
+  async function salvarEtapa() {
+    if (!leadAberto) return;
+    var nova = document.getElementById('d-etapa').value;
+
+    try {
+      await api('/api/leads/' + leadAberto.id, 'PATCH', { pre_etapa: nova });
+      toast('Lead movido para ' + ROTULO[nova], 'ok');
+      fecharDetalhe();
+      carregar();
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  async function enviarKanban(id) {
+    try {
+      await api('/api/leads/' + id + '/enviar-ao-kanban', 'POST');
+      toast('Lead enviado ao kanban', 'ok');
+      carregar();
+    } catch (e) {
+      toast(e.message, 'erro');
+    }
+  }
+
+  carregar();
+</script>
+{% endblock %}

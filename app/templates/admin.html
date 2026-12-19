@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block titulo %}Admin — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Admin e assinaturas{% endblock %}
+{% block subtitulo %}Gestão de planos, assinantes e receita recorrente{% endblock %}
+
+{% block conteudo %}
+<div class="metricas">
+  <div class="card metrica"><span>MRR</span><strong id="a-mrr">R$ 0,00</strong></div>
+  <div class="card metrica"><span>Assinantes ativos</span><strong id="a-ativos">0</strong></div>
+  <div class="card metrica"><span>Novos no mês</span><strong id="a-novos">0</strong></div>
+  <div class="card metrica"><span>Ticket médio</span><strong id="a-ticket">R$ 0,00</strong></div>
+</div>
+
+<span class="selo-aviso">Dados de demonstração até você cadastrar assinantes reais</span>
+
+<h2 class="titulo-secao">Planos de assinatura</h2>
+<div class="grade-planos">
+  {% for chave, p in planos.items() %}
+  <article class="card plano {% if p.destaque %}destaque{% endif %}">
+    {% if p.destaque %}<span class="selo-destaque">Mais escolhido</span>{% endif %}
+    <h2>{{ p.nome }}</h2>
+    <div class="preco">
+      <span class="moeda">R$</span>
+      <span class="valor">{{ '%.2f'|format(p.por_mes)|replace('.', ',') }}</span>
+      <span class="ciclo">/mês</span>
+    </div>
+    <p class="total">R$ {{ '%.2f'|format(p.valor)|replace('.', ',') }} a cada {{ p.meses }}
+      {{ 'mês' if p.meses == 1 else 'meses' }}</p>
+    {% if p.desconto %}<span class="selo-ok">Economize {{ p.desconto }}%</span>{% endif %}
+    <button class="btn btn-secundario btn-bloco" onclick="verPlano('{{ chave }}')">Gerenciar</button>
+  </article>
+  {% endfor %}
+</div>
+
+<h2 class="titulo-secao">Assinantes</h2>
+<section class="card">
+  <div class="grade-filtros">
+    <label>Status
+      <select id="f-status">
+        <option value="">Todos</option>
+        <option value="ativo">Ativo</option>
+        <option value="pendente">Pendente</option>
+        <option value="cancelado">Cancelado</option>
+      </select>
+    </label>
+    <label>Plano
+      <select id="f-plano">
+        <option value="">Todos</option>
+        {% for chave, p in planos.items() %}
+          <option value="{{ chave }}">{{ p.nome }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Buscar
+      <input id="f-busca" placeholder="Nome ou empresa">
+    </label>
+    <div class="alinhar-fim">
+      <button class="btn btn-primario" onclick="abrirNovo()">Adicionar assinante</button>
+    </div>
+  </div>
+
+  <div class="tabela-wrap">
+    <table class="tabela">
+      <thead>
+        <tr>
+          <th>Nome</th><th>Empresa</th><th>E-mail</th><th>Plano</th>
+          <th>Valor</th><th>Início</th><th>Vencimento</th><th>Status</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="corpo-assinantes"></tbody>
+    </table>
+  </div>
+
+  <footer class="rodape-tabela" id="totais"></footer>
+</section>
+
+<div class="modal-fundo oculto" id="modal-assinante">
+  <div class="modal">
+    <header class="modal-topo">
+      <h2>Adicionar assinante</h2>
+      <button class="btn-icone" onclick="fecharNovo()" aria-label="Fechar">×</button>
+    </header>
+    <label>Nome <input id="n-nome" required></label>
+    <label>Empresa <input id="n-empresa"></label>
+    <label>E-mail <input id="n-email" type="email" required></label>
+    <label>Plano
+      <select id="n-plano">
+        {% for chave, p in planos.items() %}
+          <option value="{{ chave }}">{{ p.nome }} — R$ {{ '%.2f'|format(p.valor)|replace('.', ',') }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="erro" id="n-erro"></p>
+    <button class="btn btn-primario btn-bloco" onclick="salvarNovo()">Adicionar</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var assinantes = [];
+  var PLANOS = {{ planos|tojson }};
+
+  async function carregarMetricas() {
+    try {
+      var r = await api('/api/admin/metricas', 'GET');
+      document.getElementById('a-mrr').textContent = brl(r.mrr);
+      document.getElementById('a-ativos').textContent = r.assinantes_ativos;
+      document.getElementById('a-novos').textContent = r.novos_no_mes;
+      document.getElementById('a-ticket').textContent = brl(r.ticket_medio);
+    } catch (e) { toast(e.message, 'erro'); }
+  }
+
+  async function carregarAssinantes() {
+    try {
+      var r = await api('/api/admin/assinantes', 'GET');
+      assinantes = r.assinantes;
+      renderAssinantes();
+    } catch (e) { toast(e.message, 'erro'); }
+  }
+
+  function renderAssinantes() {
+    var status = document.getElementById('f-status').value;
+    var plano = document.getElementById('f-plano').value;
+    var busca = document.getElementById('f-busca').value.toLowerCase();
+
+    var lista = assinantes.filter(function (a) {
+      if (status && a.status !== status) return false;
+      if (plano && a.plano !== plano) return false;
+      if (busca && !((a.nome + ' ' + (a.empresa || '')).toLowerCase().includes(busca))) return false;
+      return true;
+    });
+
+    document.getElementById('corpo-assinantes').innerHTML = lista.map(function (a) {
+      return '<tr>' +
+        '<td>' + a.nome + '</td>' +
+        '<td>' + (a.empresa || '—') + '</td>' +
+        '<td class="pequeno">' + a.email + '</td>' +
+        '<td>' + (a.plano_nome || a.plano) + '</td>' +
+        '<td>' + brl(a.valor) + '</td>' +
+        '<td>' + dataBR(a.inicio) + '</td>' +
+        '<td>' + dataBR(a.vencimento) + '</td>' +
+        '<td><span class="badge-sit ' + a.status + '">' + a.status + '</span></td>' +
+        '<td><button class="btn btn-fantasma btn-mini" onclick="alterarStatus(\'' + a.id + '\')">Status</button></td>' +
+        '</tr>';
+    }).join('') || '<tr><td colspan="9" class="vazio">Nenhum assinante encontrado.</td></tr>';
+
+    var porCiclo = {};
+    lista.forEach(function (a) {
+      porCiclo[a.plano] = (porCiclo[a.plano] || 0) + a.valor;
+    });
+    document.getElementById('totais').innerHTML =
+      '<span>Total: ' + lista.length + ' assinantes</span>' +
+      Object.keys(porCiclo).map(function (k) {
+        return '<span>' + (PLANOS[k] ? PLANOS[k].nome : k) + ': ' + brl(porCiclo[k]) + '</span>';
+      }).join('');
+  }
+
+  ['f-status', 'f-plano', 'f-busca'].forEach(function (id) {
+    document.getElementById(id).addEventListener('input', renderAssinantes);
+  });
+
+  function verPlano(chave) {
+    var doPlano = assinantes.filter(function (a) { return a.plano === chave; });
+    toast(doPlano.length + ' assinantes no plano ' + PLANOS[chave].nome, 'ok');
+  }
+
+  function abrirNovo() { document.getElementById('modal-assinante').classList.remove('oculto'); }
+  function fecharNovo() { document.getElementById('modal-assinante').classList.add('oculto'); }
+
+  async function salvarNovo() {
+    var erro = document.getElementById('n-erro');
+    erro.textContent = '';
+    try {
+      await api('/api/admin/assinantes', 'POST', {
+        nome: document.getElementById('n-nome').value,
+        empresa: document.getElementById('n-empresa').value,
+        email: document.getElementById('n-email').value,
+        plano: document.getElementById('n-plano').value
+      });
+      fecharNovo();
+      toast('Assinante adicionado', 'ok');
+      carregarAssinantes();
+      carregarMetricas();
+    } catch (e) { erro.textContent = e.message; }
+  }
+
+  async function alterarStatus(id) {
+    var atual = assinantes.find(function (a) { return a.id === id; });
+    var proximo = atual.status === 'ativo' ? 'pendente'
+      : atual.status === 'pendente' ? 'cancelado' : 'ativo';
+    try {
+      await api('/api/admin/assinantes/' + id, 'PATCH', { status: proximo });
+      toast('Status alterado para ' + proximo, 'ok');
+      carregarAssinantes();
+      carregarMetricas();
+    } catch (e) { toast(e.message, 'erro'); }
+  }
+
+  carregarMetricas();
+  carregarAssinantes();
+</script>
+{% endblock %}

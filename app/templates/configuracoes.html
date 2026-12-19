@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block titulo %}Configurações — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Configurações{% endblock %}
+{% block subtitulo %}Perfil, aparência e assinatura{% endblock %}
+
+{% block conteudo %}
+<section class="card">
+  <span class="rotulo-secao">Perfil</span>
+  <label>Nome <input id="p-nome" value="{{ usuario.nome }}"></label>
+  <label>Empresa <input id="p-empresa" value="{{ usuario.empresa or '' }}"></label>
+  <label>E-mail <input value="{{ usuario.email }}" disabled></label>
+  <label>Telefone <input id="p-telefone" value="{{ usuario.telefone or '' }}"></label>
+  <button class="btn btn-primario" onclick="salvarPerfil()">Salvar alterações</button>
+</section>
+
+<section class="card">
+  <span class="rotulo-secao">Aparência</span>
+  <div class="chips-filtro">
+    <button class="chip" data-tema="light" onclick="definirTema('light')">Claro</button>
+    <button class="chip" data-tema="dark" onclick="definirTema('dark')">Escuro</button>
+    <button class="chip" onclick="definirTema('sistema')">Sistema</button>
+  </div>
+</section>
+
+<section class="card">
+  <span class="rotulo-secao">Assinatura</span>
+  <div class="dado-linha"><span>Plano atual</span>
+    <strong>{{ planos[usuario.plano].nome if usuario.plano in planos else 'Trial' }}</strong></div>
+  {% if usuario.plano in planos %}
+  <div class="dado-linha"><span>Valor</span>
+    <strong>R$ {{ '%.2f'|format(planos[usuario.plano].valor)|replace('.', ',') }}</strong></div>
+  {% endif %}
+  {% if usuario.plano_fim %}
+  <div class="dado-linha"><span>Próximo vencimento</span>
+    <strong>{{ usuario.plano_fim.strftime('%d/%m/%Y') }}</strong></div>
+  {% endif %}
+  <div class="linha-botoes">
+    <a class="btn btn-secundario" href="/planos">Alterar plano</a>
+    <button class="btn btn-fantasma" onclick="cancelar()">Cancelar assinatura</button>
+  </div>
+</section>
+
+<section class="card zona-risco">
+  <span class="rotulo-secao">Zona de risco</span>
+  <div class="linha-botoes">
+    <button class="btn btn-fantasma" onclick="sair()">Sair da conta</button>
+    <button class="btn btn-perigo" onclick="limparDados()">Excluir dados locais</button>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  document.querySelectorAll('[data-tema]').forEach(function (b) {
+    if (localStorage.getItem('exacte.tema') === b.dataset.tema) b.classList.add('ativo');
+  });
+
+  async function salvarPerfil() {
+    try {
+      var r = await api('/api/eu', 'PUT', {
+        nome: document.getElementById('p-nome').value,
+        empresa: document.getElementById('p-empresa').value,
+        telefone: document.getElementById('p-telefone').value
+      });
+      toast('Perfil atualizado', 'ok');
+      setTimeout(function () { window.location.reload(); }, 600);
+    } catch (e) { toast(e.message, 'erro'); }
+  }
+
+  function cancelar() {
+    var resposta = prompt('Digite CANCELAR para confirmar o cancelamento da assinatura:');
+    if (resposta === 'CANCELAR') {
+      toast('Solicitação registrada. Fale com o suporte para concluir.', 'aviso');
+    }
+  }
+
+  function limparDados() {
+    if (!confirm('Isso remove tema e preferências locais deste navegador. Continuar?')) return;
+    Object.keys(localStorage)
+      .filter(function (k) { return k.indexOf('exacte.') === 0; })
+      .forEach(function (k) { localStorage.removeItem(k); });
+    toast('Dados locais removidos', 'ok');
+  }
+</script>
+{% endblock %}

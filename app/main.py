@@ -1,279 +1,142 @@
-import os
 from pathlib import Path
-import time
-from pathlib import Path
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from . import auth, crud, models, schemas
+from . import auth, models, planos
+from .api import router as api_router
 from .database import Base, engine, get_db
 
-BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
+BASE_DIR = Path(__file__).parent
 
-Base.metadata.create_all(bind=engine)
-
-app = FastAPI(
-    title="CRM",
-    description="CRM com captação automática de leads e funil Kanban",
-    version="1.0.0",
-)
-
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app = FastAPI(title="Exacte CRM")
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+templates = Jinja2Templates(directory=BASE_DIR / "templates")
+app.include_router(api_router)
 
 
-# ---------- Páginas ----------
-@app.get("/", include_in_schema=False)
-def raiz(request: Request):
-    if not auth.sessao_valida(request):
-        return RedirectResponse("/login")
-    return FileResponse(STATIC_DIR / "index.html")
+@app.on_event("startup")
+def criar_tabelas():
+    Base.metadata.create_all(bind=engine)
 
 
-@app.get("/login", include_in_schema=False)
-def pagina_login():
-    return FileResponse(STATIC_DIR / "login.html")
-
-
-@app.post("/login", include_in_schema=False)
-def fazer_login(response: Response, usuario: str = Form(...), senha: str = Form(...)):
-    if not auth.autenticar(usuario, senha):
-        return RedirectResponse("/login?erro=1", status_code=303)
-    resp = RedirectResponse("/", status_code=303)
-    resp.set_cookie(
-        auth.COOKIE_NAME,
-        auth.criar_token(),
-        httponly=True,
-        samesite="lax",
-        max_age=60 * 60 * 12,
-        secure=os.getenv("AMBIENTE") == "producao",
-    )
-    return resp
-
-
-@app.get("/logout", include_in_schema=False)
-def logout():
-    resp = RedirectResponse("/login", status_code=303)
-    resp.delete_cookie(auth.COOKIE_NAME)
-    return resp
-
-
-@app.get("/captura", include_in_schema=False)
-def pagina_captura():
-    """Formulário público — pode ser incorporado no site institucional."""
-    return FileResponse(STATIC_DIR / "captura.html")
-
-
-# ---------- Captação pública (sem auth) ----------
-@app.post("/api/captura", response_model=schemas.LeadOut, status_code=201, tags=["Captação"])
-def captura_publica(
-    dados: schemas.LeadCaptura, request: Request, db: Session = Depends(get_db)
-):
-    payload = schemas.LeadCreate(**dados.model_dump(), origem="site")
-    ip = request.client.host if request.client else None
-    return crud.criar_lead(db, payload, ip=ip)
-
-
-# ---------- API autenticada ----------
-def protegido(request: Request):
-    auth.exigir_login(request)
-
-
-@app.get("/api/leads", response_model=list[schemas.LeadOut], tags=["Leads"])
-def listar(
-    request: Request, etapa: models.EtapaFunil | None = None, db: Session = Depends(get_db)
-):
-    protegido(request)
-    return crud.listar_leads(db, etapa)
-
-
-@app.post("/api/leads", response_model=schemas.LeadOut, status_code=201, tags=["Leads"])
-def criar(dados: schemas.LeadCreate, request: Request, db: Session = Depends(get_db)):
-    protegido(request)
-    ip = request.client.host if request.client else None
-    return crud.criar_lead(db, dados, ip=ip)
-
-
-@app.patch("/api/leads/{lead_id}", response_model=schemas.LeadOut, tags=["Leads"])
-def atualizar(
-    lead_id: str, dados: schemas.LeadUpdate, request: Request, db: Session = Depends(get_db)
-):
-    protegido(request)
-    lead = crud.obter_lead(db, lead_id)
-    if not lead:
-        raise HTTPException(404, "Lead não encontrado")
-    return crud.atualizar_lead(db, lead, dados)
-
-
-@app.delete("/api/leads/{lead_id}", status_code=204, tags=["Leads"])
-def excluir(lead_id: str, request: Request, db: Session = Depends(get_db)):
-    protegido(request)
-    lead = crud.obter_lead(db, lead_id)
-    if not lead:
-        raise HTTPException(404, "Lead não encontrado")
-    crud.excluir_lead(db, lead)
-    return Response(status_code=204)
-
-
-@app.get("/api/dashboard", response_model=schemas.DashboardResumo, tags=["Dashboard"])
-def dashboard(request: Request, db: Session = Depends(get_db)):
-    protegido(request)
-    return crud.resumo(db)
-
-
-@app.get("/health", include_in_schema=False)
+@app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-# ==================== PROSPECCAO ====================
+def ctx(request: Request, db: Session):
+    uid = auth.ler_uid(request)
+    usuario = db.get(models.Usuario, uid) if uid else None
 
-import httpx
-import threading
-import uuid as _uuid
+    pendentes = 0
+    kanban_total = 0
+    if usuario:
+        pendentes = (
+            db.query(func.count(models.Lead.id))
+            .filter(models.Lead.usuario_id == usuario.id,
+                    models.Lead.pre_etapa.isnot(None))
+            .scalar()
+        ) or 0
+        kanban_total = (
+            db.query(func.count(models.Lead.id))
+            .filter(models.Lead.usuario_id == usuario.id,
+                    models.Lead.pre_etapa.is_(None))
+            .scalar()
+        ) or 0
 
-_PROSPECCOES = {}
-_BRASILAPI_URL = "https://brasilapi.com.br/api/cnpj/v1/{cnpj}"
-
-
-def _limpar_cnpj(valor: str) -> str:
-    return "".join(c for c in valor if c.isdigit())
-
-
-def _consultar_cnpj(cnpj: str) -> dict:
-    with httpx.Client(timeout=20.0) as client:
-        r = client.get(_BRASILAPI_URL.format(cnpj=cnpj))
-        if r.status_code == 404:
-            return {"erro": "CNPJ nao encontrado"}
-        if r.status_code != 200:
-            return {"erro": "HTTP " + str(r.status_code)}
-        return r.json()
-
-
-def _processar_prospeccao(job_id: str, cnpjs: list, filtros: dict, db_factory):
-    job = _PROSPECCOES[job_id]
-    job["total"] = len(cnpjs)
-
-    for cnpj in cnpjs:
-        job["processados"] += 1
-        dados = _consultar_cnpj(cnpj)
-
-        if "erro" in dados:
-            job["erros"].append({"cnpj": cnpj, "motivo": dados["erro"]})
-            continue
-
-        if filtros.get("uf") and dados.get("uf", "").upper() != filtros["uf"].upper():
-            job["pulados"] += 1
-            continue
-
-        if filtros.get("cidade"):
-            mun = (dados.get("municipio") or "").upper()
-            if filtros["cidade"].upper() not in mun:
-                job["pulados"] += 1
-                continue
-
-        if filtros.get("cnae"):
-            cnae = str(dados.get("cnae_fiscal") or "")
-            if not cnae.startswith(filtros["cnae"]):
-                job["pulados"] += 1
-                continue
-
-        db = db_factory()
-        try:
-            existe = db.query(models.Lead).filter(models.Lead.documento == cnpj).first()
-            if existe:
-                job["pulados"] += 1
-                continue
-
-            email = dados.get("email") or None
-            tel = dados.get("ddd_telefone_1") or None
-            lead = models.Lead(
-                nome=dados.get("razao_social") or dados.get("nome_fantasia") or "Empresa " + cnpj,
-                empresa=dados.get("nome_fantasia") or dados.get("razao_social"),
-                documento=cnpj,
-                email=email,
-                telefone=tel,
-                etapa="novo",
-                origem="prospeccao",
-                valor_estimado=0,
-                observacoes="CNAE: " + str(dados.get("cnae_fiscal_descricao") or "-")
-                            + " | Situacao: " + str(dados.get("descricao_situacao_cadastral") or "-")
-                            + " | " + str(dados.get("municipio") or "") + "/" + str(dados.get("uf") or ""),
-            )
-            db.add(lead)
-            db.commit()
-            job["criados"] += 1
-        except Exception as exc:
-            db.rollback()
-            job["erros"].append({"cnpj": cnpj, "motivo": str(exc)})
-        finally:
-            db.close()
-
-        time.sleep(1.1)
-
-    job["status"] = "concluido"
-
-
-@app.post("/api/prospeccao")
-def iniciar_prospeccao(payload: dict, db: Session = Depends(get_db)):
-    brutos = payload.get("cnpjs") or []
-    filtros = {
-        "uf": (payload.get("uf") or "").strip().upper() or None,
-        "cidade": (payload.get("cidade") or "").strip() or None,
-        "cnae": (payload.get("cnae") or "").strip() or None,
+    return {
+        "request": request,
+        "usuario": usuario,
+        "pendentes": pendentes,
+        "kanban_total": kanban_total,
+        "planos": planos.PLANOS,
+        "trial_dias": planos.TRIAL_DIAS,
     }
 
-    cnpjs = []
-    vistos = set()
-    invalidos = []
-    for b in brutos:
-        c = _limpar_cnpj(str(b))
-        if len(c) != 14:
-            invalidos.append(str(b))
-            continue
-        if c in vistos:
-            continue
-        vistos.add(c)
-        cnpjs.append(c)
 
-    if not cnpjs:
-        raise HTTPException(400, "Nenhum CNPJ valido informado")
-
-    job_id = str(_uuid.uuid4())
-    _PROSPECCOES[job_id] = {
-        "status": "processando",
-        "total": len(cnpjs),
-        "processados": 0,
-        "criados": 0,
-        "pulados": 0,
-        "erros": [],
-        "invalidos": invalidos,
-    }
-
-    from app.database import SessionLocal
-    t = threading.Thread(
-        target=_processar_prospeccao,
-        args=(job_id, cnpjs, filtros, SessionLocal),
-        daemon=True,
-    )
-    t.start()
-
-    return {"job_id": job_id, "total": len(cnpjs), "invalidos": invalidos}
+def render(nome: str, request: Request, db: Session, **extra):
+    dados = ctx(request, db)
+    dados.update(extra)
+    return templates.TemplateResponse(nome, dados)
 
 
-@app.get("/api/prospeccao/{job_id}")
-def status_prospeccao(job_id: str):
-    job = _PROSPECCOES.get(job_id)
-    if not job:
-        raise HTTPException(404, "Job nao encontrado")
-    return job
+def pagina_protegida(nome: str, request: Request, db: Session):
+    dados = ctx(request, db)
+    if not dados["usuario"]:
+        return RedirectResponse("/entrar", status_code=303)
+    if not dados["usuario"].plano:
+        return RedirectResponse("/planos", status_code=303)
+    return render(nome, request, db)
+
+
+@app.get("/", response_class=HTMLResponse)
+def raiz(request: Request, db: Session = Depends(get_db)):
+    dados = ctx(request, db)
+    if not dados["usuario"]:
+        return RedirectResponse("/entrar", status_code=303)
+    if not dados["usuario"].plano:
+        return RedirectResponse("/planos", status_code=303)
+    return RedirectResponse("/kanban", status_code=303)
+
+
+@app.get("/entrar", response_class=HTMLResponse)
+def pagina_entrar(request: Request, db: Session = Depends(get_db)):
+    return render("entrar.html", request, db)
+
+
+@app.get("/planos", response_class=HTMLResponse)
+def pagina_planos(request: Request, db: Session = Depends(get_db)):
+    dados = ctx(request, db)
+    if not dados["usuario"]:
+        return RedirectResponse("/entrar", status_code=303)
+    return render("planos.html", request, db)
+
+
+@app.get("/captacao", response_class=HTMLResponse)
+def pagina_captacao(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("captacao.html", request, db)
 
 
 @app.get("/prospeccao", response_class=HTMLResponse)
-def pagina_prospeccao():
-    caminho = Path(__file__).parent / "static" / "prospeccao.html"
-    return caminho.read_text(encoding="utf-8")
+def pagina_prospeccao(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("prospeccao.html", request, db)
 
-# ==================== FIM PROSPECCAO ====================
+
+@app.get("/pre-validacao", response_class=HTMLResponse)
+def pagina_pre_validacao(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("pre_validacao.html", request, db)
+
+
+@app.get("/kanban", response_class=HTMLResponse)
+def pagina_kanban(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("kanban.html", request, db)
+
+
+@app.get("/atividades", response_class=HTMLResponse)
+def pagina_atividades(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("atividades.html", request, db)
+
+
+@app.get("/metas", response_class=HTMLResponse)
+def pagina_metas(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("metas.html", request, db)
+
+
+@app.get("/configuracoes", response_class=HTMLResponse)
+def pagina_configuracoes(request: Request, db: Session = Depends(get_db)):
+    return pagina_protegida("configuracoes.html", request, db)
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def pagina_admin(request: Request, db: Session = Depends(get_db)):
+    dados = ctx(request, db)
+    if not dados["usuario"]:
+        return RedirectResponse("/entrar", status_code=303)
+    if dados["usuario"].papel != models.Papel.ADMIN:
+        return RedirectResponse("/captacao", status_code=303)
+    return render("admin.html", request, db)

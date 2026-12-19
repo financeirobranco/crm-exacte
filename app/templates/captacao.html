@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+{% block titulo %}Captação por CNPJ — Exacte CRM{% endblock %}
+{% block titulo_pagina %}Captação por CNPJ{% endblock %}
+{% block subtitulo %}Consulte a Receita, complete o contato e envie para pré-validação{% endblock %}
+
+{% block conteudo %}
+<div class="grade-captacao">
+  <div>
+    <section class="card">
+      <label for="cnpj">CNPJ</label>
+      <div class="linha-acao">
+        <input id="cnpj" inputmode="numeric" autocomplete="off" maxlength="18"
+               placeholder="00.000.000/0000-00">
+        <button class="btn btn-primario" id="btn-buscar" onclick="consultar()">
+          Buscar na Receita
+        </button>
+      </div>
+      <p class="nota">Dados públicos da Receita Federal via BrasilAPI. Nada é gravado até você enviar.</p>
+      <p class="erro" id="erro-cnpj"></p>
+    </section>
+
+    <div id="resultado"></div>
+  </div>
+
+  <aside class="card historico">
+    <span class="rotulo-secao">Captações desta sessão</span>
+    <div id="historico"><p class="nota">Nenhuma captação ainda.</p></div>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  var esc = (typeof window.esc === 'function') ? window.esc : function (valor) {
+    return String(valor == null ? '' : valor).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+
+  function dadoLinha(rotulo, valor) {
+    var v = (valor === null || valor === undefined || valor === '') ? '—' : valor;
+    return '<div class="dado-linha"><span>' + esc(rotulo) + '</span>' +
+      '<strong>' + esc(v) + '</strong></div>';
+  }
+
+  function secaoCard(titulo, corpo) {
+    return '<section class="card"><span class="rotulo-secao">' +
+      esc(titulo) + '</span>' + corpo + '</section>';
+  }
+
+  function fmtCnpj(cnpj) {
+    var c = String(cnpj || '').replace(/\D/g, '');
+    if (c.length !== 14) return c;
+    return c.slice(0, 2) + '.' + c.slice(2, 5) + '.' + c.slice(5, 8) +
+      '/' + c.slice(8, 12) + '-' + c.slice(12);
+  }
+
+  function fmtReais(valor) {
+    return 'R$ ' + Number(valor || 0).toLocaleString('pt-BR', {
+      minimumFractionDigits: 2, maximumFractionDigits: 2
+    });
+  }
+
+  var ultimo = null;
+  var historico = [];
+  var elCnpj = document.getElementById('cnpj');
+
+  elCnpj.addEventListener('input', function () {
+    var v = elCnpj.value.replace(/\D/g, '').slice(0, 14);
+    var s = v;
+    if (v.length > 2) s = v.slice(0, 2) + '.' + v.slice(2);
+    if (v.length > 5) s = s.slice(0, 6) + '.' + v.slice(5);
+    if (v.length > 8) s = s.slice(0, 10) + '/' + v.slice(8);
+    if (v.length > 12) s = s.slice(0, 15) + '-' + v.slice(12);
+    elCnpj.value = s;
+  });
+
+  elCnpj.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); consultar(); }
+  });
+
+  async function consultar() {
+    var erro = document.getElementById('erro-cnpj');
+    var alvo = document.getElementById('resultado');
+    var btn = document.getElementById('btn-buscar');
+    erro.textContent = '';
+    ultimo = null;
+
+    var numero = elCnpj.value.replace(/\D/g, '');
+    if (numero.length !== 14) {
+      erro.textContent = 'CNPJ incompleto. Digite os 14 dígitos.';
+      alvo.innerHTML = '';
+      return;
+    }
+
+    alvo.innerHTML = '<div class="card">' +
+      '<div class="skeleton"></div>' +
+      '<div class="skeleton"></div>' +
+      '<div class="skeleton curto"></div>' +
+      '</div>';
+    btn.disabled = true;
+
+    try {
+      var r = await api('/api/cnpj', 'POST', { cnpj: numero });
+      ultimo = r;
+      render(r.dados);
+
+      historico.unshift({
+        cnpj: r.dados.cnpj,
+        razao: r.dados.razao_social,
+        hora: new Date().toLocaleTimeString('pt-BR').slice(0, 5)
+      });
+      historico = historico.slice(0, 8);
+      renderHistorico();
+    } catch (e) {
+      alvo.innerHTML = '';
+      erro.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function render(d) {
+    var html = '';
+
+    html += secaoCard('Identificação',
+      dadoLinha('CNPJ', fmtCnpj(d.cnpj)) +
+      dadoLinha('Razão social', d.razao_social) +
+      dadoLinha('Nome fantasia', d.nome_fantasia) +
+      dadoLinha('Natureza jurídica', d.natureza_juridica) +
+      dadoLinha('Porte', d.porte) +
+      dadoLinha('Data de abertura', d.data_abertura) +
+      dadoLinha('Capital social',
+        d.capital_social != null ? fmtReais(d.capital_social) : null));
+
+    html += secaoCard('Situação cadastral',
+      dadoLinha('Situação', d.situacao_cadastral) +
+      dadoLinha('Data da situação', d.data_situacao) +
+      dadoLinha('Simples Nacional',
+        (d.simples === null || d.simples === undefined) ? null : (d.simples ? 'Sim' : 'Não')) +
+      dadoLinha('MEI',
+        (d.mei === null || d.mei === undefined) ? null : (d.mei ? 'Sim' : 'Não')));
+
+    html += secaoCard('Atividade',
+      dadoLinha('CNAE principal', d.cnae_principal) +
+      dadoLinha('Descrição', d.cnae_descricao));
+
+    if ((d.cnaes_secundarios || []).length) {
+      html += secaoCard('CNAEs secundários',
+        '<details><summary class="nota" style="cursor:pointer">' +
+        d.cnaes_secundarios.length + ' atividades secundárias</summary>' +
+        '<div style="margin-top:10px">' +
+        d.cnaes_secundarios.map(function (c) {
+          return dadoLinha(c.codigo, c.descricao);
+        }).join('') + '</div></details>');
+    }
+
+    html += secaoCard('Endereço',
+      dadoLinha('Logradouro', d.endereco) +
+      dadoLinha('CEP', d.cep) +
+      dadoLinha('Município', d.municipio) +
+      dadoLinha('UF', d.uf));
+
+    html += secaoCard('Contato na Receita',
+      dadoLinha('E-mail', d.email) +
+      dadoLinha('Telefones', (d.telefones || []).join(' / ')));
+
+    if ((d.socios || []).length) {
+      html += secaoCard('Quadro societário',
+        d.socios.map(function (s) {
+          return dadoLinha(s.nome || '—',
+            (s.qualificacao || '') + (s.entrada ? ' · ' + s.entrada : ''));
+        }).join(''));
+    }
+
+    var telReceita = (d.telefones || [])[0] || '';
+    html += secaoCard('Completar dados',
+      '<p class="nota" style="margin-top:0">A Receita traz contato atualizado em poucos casos. ' +
+      'O que você digitar tem prioridade sobre o dado da Receita.</p>' +
+      '<div class="grade-filtros">' +
+        '<label>E-mail<input id="f-email" type="email" value="' + esc(d.email || '') +
+          '" placeholder="contato@empresa.com.br"></label>' +
+        '<label>Telefone<input id="f-telefone" value="' + esc(telReceita) +
+          '" placeholder="(00) 00000-0000"></label>' +
+        '<label>Valor estimado (R$)<input id="f-valor" type="number" ' +
+          'step="0.01" min="0" value="0"></label>' +
+      '</div>' +
+      '<p class="erro" id="erro-envio"></p>');
+
+    html += '<div class="card linha-botoes">' +
+      '<button class="btn btn-primario" onclick="enviar()">Enviar para pré-validação</button>' +
+      '<button class="btn btn-fantasma" onclick="descartar()">Descartar</button>' +
+      '</div>';
+
+    document.getElementById('resultado').innerHTML = html;
+  }
+
+  function renderHistorico() {
+    var el = document.getElementById('historico');
+    if (!historico.length) {
+      el.innerHTML = '<p class="nota">Nenhuma captação ainda.</p>';
+      return;
+    }
+
+    el.innerHTML = historico.map(function (h, i) {
+      return '<button class="item-historico" data-i="' + i + '">' +
+        '<strong>' + esc(h.razao || '—') + '</strong>' +
+        '<span>' + esc(fmtCnpj(h.cnpj)) + ' · ' + esc(h.hora) + '</span></button>';
+    }).join('');
+
+    el.querySelectorAll('.item-historico').forEach(function (b) {
+      b.addEventListener('click', function () {
+        elCnpj.value = fmtCnpj(historico[Number(b.dataset.i)].cnpj);
+        consultar();
+      });
+    });
+  }
+
+  async function enviar() {
+    if (!ultimo) return;
+
+    var erro = document.getElementById('erro-envio');
+    if (erro) erro.textContent = '';
+
+    var email = document.getElementById('f-email').value.trim();
+    var telefone = document.getElementById('f-telefone').value.trim();
+    var valor = Number(document.getElementById('f-valor').value) || 0;
+
+    if (email && email.indexOf('@') === -1) {
+      if (erro) erro.textContent = 'E-mail inválido.';
+      return;
+    }
+
+    try {
+      var r = await api('/api/captacao/enviar', 'POST', {
+        dados: ultimo.dados,
+        bruto: ultimo.bruto,
+        email: email || null,
+        telefone: telefone || null,
+        valor_estimado: valor
+      });
+
+      if (r.duplicado) {
+        toast('Este CNPJ já está na pré-validação ou no kanban', 'aviso');
+        return;
+      }
+
+      toast('Enviado para pré-validação', 'ok');
+      descartar();
+    } catch (e) {
+      if (erro) erro.textContent = e.message;
+      else toast(e.message, 'erro');
+    }
+  }
+
+  function descartar() {
+    ultimo = null;
+    document.getElementById('resultado').innerHTML = '';
+    document.getElementById('erro-cnpj').textContent = '';
+    elCnpj.value = '';
+    elCnpj.focus();
+  }
+</script>
+{% endblock %}
