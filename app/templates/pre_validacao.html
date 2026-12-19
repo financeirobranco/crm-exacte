@@ -20,11 +20,9 @@
   <div class="modal">
     <header class="modal-topo">
       <h2 id="d-titulo">Detalhes do lead</h2>
-      <button class="btn-icone" onclick="fecharDetalhe()" aria-label="Fechar">×</button>
+      <button class="btn-icone" onclick="fecharDetalhe()" aria-label="Fechar">&times;</button>
     </header>
-
     <div id="d-corpo"></div>
-
     <footer class="modal-rodape">
       <label style="margin:0">Etapa
         <select id="d-etapa">
@@ -35,6 +33,7 @@
       </label>
       <div class="linha-botoes">
         <button class="btn btn-fantasma" onclick="fecharDetalhe()">Fechar</button>
+        <button class="btn btn-fantasma" onclick="editarLeadAberto()">Editar dados</button>
         <button class="btn btn-primario" onclick="salvarEtapa()">Salvar etapa</button>
       </div>
     </footer>
@@ -82,9 +81,11 @@
       acoes = '<button class="btn btn-primario btn-mini" ' +
         'onclick="event.stopPropagation();enviarKanban(\'' + l.id + '\')">Enviar ao Kanban</button>';
     }
-
-    return '<article class="card-lead" draggable="true" data-id="' + l.id + '" ' +
+    return '<article class="card-lead" draggable="true" data-id="' + esc(l.id) + '" ' +
       'onclick="abrirDetalhe(\'' + l.id + '\')">' +
+      '<button type="button" class="card-editar" title="Editar dados" ' +
+        'aria-label="Editar dados" ' +
+        'onclick="event.stopPropagation();EditarLead.abrir(\'' + l.id + '\')">&#9998;</button>' +
       '<strong>' + esc(l.razao_social || l.empresa || '—') + '</strong>' +
       '<span class="mono pequeno">' + esc(l.cnpj_formatado || '—') + '</span>' +
       '<span class="pequeno">' + esc(l.municipio || '—') + '/' + esc(l.uf || '—') +
@@ -146,64 +147,62 @@
     });
   });
 
+  function montarDetalhe(l) {
+    var html = '';
+    html += blocoTitulo('Identificação') +
+      dadoLinha('CNPJ', l.cnpj_formatado) +
+      dadoLinha('Razão social', l.razao_social) +
+      dadoLinha('Nome fantasia', l.nome_fantasia) +
+      dadoLinha('Situação cadastral', l.situacao_cadastral) +
+      dadoLinha('Data de abertura', l.data_abertura) +
+      dadoLinha('Capital social', l.capital_social != null ? brl(l.capital_social) : null);
+    html += blocoTitulo('Atividade') +
+      dadoLinha('CNAE principal', l.cnae_principal) +
+      dadoLinha('Descrição', l.cnae_descricao);
+    html += blocoTitulo('Endereço') +
+      dadoLinha('Logradouro', l.endereco) +
+      dadoLinha('CEP', l.cep) +
+      dadoLinha('Município/UF', (l.municipio || '—') + '/' + (l.uf || '—'));
+    html += blocoTitulo('Contato') +
+      dadoLinha('E-mail', l.email) +
+      dadoLinha('Telefone', l.telefone);
+    html += blocoTitulo('Oportunidade e triagem') +
+      dadoLinha('Valor estimado', brl(l.valor_estimado || 0)) +
+      dadoLinha('Origem', l.origem) +
+      dadoLinha('Etapa atual', ROTULO[l.pre_etapa] || l.pre_etapa) +
+      dadoLinha('Entrou em', dataBR(l.criado_em)) +
+      dadoLinha('Última atualização', dataBR(l.atualizado_em));
+    if ((l.socios || []).length) {
+      html += blocoTitulo('Quadro societário') +
+        l.socios.map(function (s) {
+          return dadoLinha(s.nome || '—',
+            (s.qualificacao || '') + (s.entrada ? ' · ' + s.entrada : ''));
+        }).join('');
+    }
+    if (l.observacoes) {
+      html += blocoTitulo('Observações') + dadoLinha('Nota', l.observacoes);
+    }
+    document.getElementById('d-corpo').innerHTML = html;
+  }
+
   async function abrirDetalhe(id) {
     if (arrastou) return;
-
     try {
       var l = await api('/api/leads/' + id, 'GET');
       leadAberto = l;
-
       document.getElementById('d-titulo').textContent =
         l.razao_social || l.empresa || 'Lead';
       document.getElementById('d-etapa').value = l.pre_etapa || 'recebido';
-
-      var html = '';
-
-      html += blocoTitulo('Identificação') +
-        dadoLinha('CNPJ', l.cnpj_formatado) +
-        dadoLinha('Razão social', l.razao_social) +
-        dadoLinha('Nome fantasia', l.nome_fantasia) +
-        dadoLinha('Situação cadastral', l.situacao_cadastral) +
-        dadoLinha('Data de abertura', l.data_abertura) +
-        dadoLinha('Capital social', l.capital_social != null ? brl(l.capital_social) : null);
-
-      html += blocoTitulo('Atividade') +
-        dadoLinha('CNAE principal', l.cnae_principal) +
-        dadoLinha('Descrição', l.cnae_descricao);
-
-      html += blocoTitulo('Endereço') +
-        dadoLinha('Logradouro', l.endereco) +
-        dadoLinha('CEP', l.cep) +
-        dadoLinha('Município/UF', (l.municipio || '—') + '/' + (l.uf || '—'));
-
-      html += blocoTitulo('Contato') +
-        dadoLinha('E-mail', l.email) +
-        dadoLinha('Telefone', l.telefone);
-
-      html += blocoTitulo('Oportunidade e triagem') +
-        dadoLinha('Valor estimado', brl(l.valor_estimado || 0)) +
-        dadoLinha('Origem', l.origem) +
-        dadoLinha('Etapa atual', ROTULO[l.pre_etapa] || l.pre_etapa) +
-        dadoLinha('Entrou em', dataBR(l.criado_em)) +
-        dadoLinha('Última atualização', dataBR(l.atualizado_em));
-
-      if ((l.socios || []).length) {
-        html += blocoTitulo('Quadro societário') +
-          l.socios.map(function (s) {
-            return dadoLinha(s.nome || '—',
-              (s.qualificacao || '') + (s.entrada ? ' · ' + s.entrada : ''));
-          }).join('');
-      }
-
-      if (l.observacoes) {
-        html += blocoTitulo('Observações') + dadoLinha('Nota', l.observacoes);
-      }
-
-      document.getElementById('d-corpo').innerHTML = html;
+      montarDetalhe(l);
       document.getElementById('modal-detalhe').classList.remove('oculto');
     } catch (e) {
       toast(e.message, 'erro');
     }
+  }
+
+  function editarLeadAberto() {
+    if (!leadAberto) return;
+    EditarLead.abrir(leadAberto.id);
   }
 
   function fecharDetalhe() {
@@ -214,7 +213,6 @@
   async function salvarEtapa() {
     if (!leadAberto) return;
     var nova = document.getElementById('d-etapa').value;
-
     try {
       await api('/api/leads/' + leadAberto.id, 'PATCH', { pre_etapa: nova });
       toast('Lead movido para ' + ROTULO[nova], 'ok');
@@ -235,6 +233,22 @@
     }
   }
 
+  window.aoAtualizarLead = function (lead) {
+    ['recebido', 'analise', 'aprovado'].forEach(function (chave) {
+      dados[chave] = (dados[chave] || []).map(function (l) {
+        if (l.id !== lead.id) return l;
+        return Object.assign({}, l, lead);
+      });
+    });
+    render();
+
+    if (leadAberto && leadAberto.id === lead.id) {
+      leadAberto = Object.assign({}, leadAberto, lead);
+      montarDetalhe(leadAberto);
+    }
+  };
+
   carregar();
 </script>
+<script src="/static/js/editar_lead.js"></script>
 {% endblock %}

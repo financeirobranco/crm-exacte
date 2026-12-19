@@ -502,3 +502,97 @@ input:disabled { opacity: .6; }
 .aviso-inline strong { color: var(--warn); }
 
 #dq-lista { max-height: 300px; overflow-y: auto; margin: 10px 0; }
+
+/* ---------- Edicao de lead ---------- */
+
+.modal-largo { max-width: 780px; width: 94vw; }
+
+.ed-cabecalho h2 { margin: 0; font-size: 15px; }
+.ed-cabecalho .pequeno { margin: 2px 0 0; opacity: .65; }
+
+.ed-corpo { max-height: 60vh; overflow-y: auto; padding-right: 6px; }
+.ed-grupo { margin-bottom: 20px; }
+
+.ed-grupo-titulo {
+  display: block;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  opacity: .6;
+  margin-bottom: 9px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(128, 128, 128, .28);
+}
+
+.ed-grade {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.ed-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.ed-campo > span { opacity: .65; }
+.ed-obrig { color: #e5484d; font-weight: 600; }
+
+.ed-campo input,
+.ed-campo select,
+.ed-campo textarea {
+  background: transparent;
+  border: 1px solid rgba(128, 128, 128, .38);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: inherit;
+  font-size: 13px;
+  font-family: inherit;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ed-campo textarea { resize: vertical; min-height: 62px; }
+
+.ed-campo input:focus,
+.ed-campo select:focus,
+.ed-campo textarea:focus {
+  outline: none;
+  border-color: currentColor;
+}
+
+.ed-largo { grid-column: 1 / -1; }
+
+@media (max-width: 620px) {
+  .ed-grade { grid-template-columns: 1fr; }
+}
+
+/* botao de edicao no card */
+.card-lead { position: relative; }
+
+.card-editar {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  opacity: 0;
+  transition: opacity .15s, background .15s;
+  color: inherit;
+}
+
+.card-lead:hover .card-editar { opacity: .55; }
+.card-editar:hover { opacity: 1; background: rgba(128, 128, 128, .22); }
+
+/* em telas de toque o botao precisa estar sempre visivel */
+@media (hover: none) {
+  .card-editar { opacity: .55; }
+}

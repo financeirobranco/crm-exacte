@@ -9,18 +9,16 @@
   <div class="card metrica"><span>Valor em negociação</span><strong id="m-valor">R$ 0,00</strong></div>
   <div class="card metrica"><span>Taxa de conversão</span><strong id="m-conv">0%</strong></div>
 </div>
-
 <div class="linha-botoes">
   <button class="btn btn-primario" onclick="abrirModal()">Novo lead manual</button>
 </div>
-
 <div class="kanban kanban-7" id="kanban"></div>
 
 <div class="modal-fundo oculto" id="modal-lead">
   <div class="modal">
     <header class="modal-topo">
       <h2>Novo lead</h2>
-      <button class="btn-icone" onclick="fecharModal()" aria-label="Fechar">×</button>
+      <button class="btn-icone" onclick="fecharModal()" aria-label="Fechar">&times;</button>
     </header>
     <label>Empresa <input id="l-empresa" required></label>
     <label>Contato <input id="l-contato"></label>
@@ -54,6 +52,12 @@
   ];
   var dados = {};
 
+  var esc = (typeof window.esc === 'function') ? window.esc : function (valor) {
+    return String(valor == null ? '' : valor).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+
   async function carregar() {
     try {
       var r = await api('/api/kanban', 'GET');
@@ -86,12 +90,21 @@
   }
 
   function card(l) {
-    return '<article class="card-lead" draggable="true" data-id="' + l.id + '">' +
-      '<strong>' + (l.empresa || l.razao_social || '—') + '</strong>' +
-      '<span class="pequeno">' + (l.telefone || l.email || '—') + '</span>' +
-      '<span class="pequeno">' + (l.municipio || '—') + '/' + (l.uf || '—') + '</span>' +
-      '<div class="linha-badges"><span class="valor">' + brl(l.valor_estimado || 0) + '</span>' +
-      (l.cnae_principal ? '<span class="selo-neutro">' + l.cnae_principal + '</span>' : '') +
+    var titulo = l.empresa || l.razao_social || '—';
+    return '<article class="card-lead" draggable="true" data-id="' + esc(l.id) + '">' +
+      '<button type="button" class="card-editar" title="Editar dados" ' +
+        'aria-label="Editar dados" ' +
+        'onclick="event.stopPropagation();EditarLead.abrir(\'' + l.id + '\')">&#9998;</button>' +
+      '<strong data-campo="titulo">' + esc(titulo) + '</strong>' +
+      '<span class="pequeno" data-campo="contato">' +
+        esc(l.telefone || l.email || '—') + '</span>' +
+      '<span class="pequeno" data-campo="local">' +
+        esc(l.municipio || '—') + '/' + esc(l.uf || '—') + '</span>' +
+      '<div class="linha-badges">' +
+        '<span class="valor" data-campo="valor">' + brl(l.valor_estimado || 0) + '</span>' +
+        (l.cnae_principal
+          ? '<span class="selo-neutro" data-campo="cnae">' + esc(l.cnae_principal) + '</span>'
+          : '') +
       '</div></article>';
   }
 
@@ -119,6 +132,16 @@
     });
   }
 
+  window.aoAtualizarLead = function (lead) {
+    Object.keys(dados).forEach(function (chave) {
+      dados[chave] = (dados[chave] || []).map(function (l) {
+        if (l.id !== lead.id) return l;
+        return Object.assign({}, l, lead);
+      });
+    });
+    render();
+  };
+
   function abrirModal() { document.getElementById('modal-lead').classList.remove('oculto'); }
   function fecharModal() { document.getElementById('modal-lead').classList.add('oculto'); }
 
@@ -127,7 +150,6 @@
     erro.textContent = '';
     var empresa = document.getElementById('l-empresa').value.trim();
     if (!empresa) { erro.textContent = 'Informe a empresa.'; return; }
-
     try {
       await api('/api/leads', 'POST', {
         empresa: empresa,
@@ -147,4 +169,5 @@
 
   carregar();
 </script>
+<script src="/static/js/editar_lead.js"></script>
 {% endblock %}
