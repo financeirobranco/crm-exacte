@@ -1,8 +1,9 @@
 import os
 from pathlib import Path
-
+import time
+from pathlib import Path
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
@@ -125,3 +126,154 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 @app.get("/health", include_in_schema=False)
 def health():
     return {"status": "ok"}
+
+
+# ==================== PROSPECCAO ====================
+
+import httpx
+import threading
+import uuid as _uuid
+
+_PROSPECCOES = {}
+_BRASILAPI_URL = "https://brasilapi.com.br/api/cnpj/v1/{cnpj}"
+
+
+def _limpar_cnpj(valor: str) -> str:
+    return "".join(c for c in valor if c.isdigit())
+
+
+def _consultar_cnpj(cnpj: str) -> dict:
+    with httpx.Client(timeout=20.0) as client:
+        r = client.get(_BRASILAPI_URL.format(cnpj=cnpj))
+        if r.status_code == 404:
+            return {"erro": "CNPJ nao encontrado"}
+        if r.status_code != 200:
+            return {"erro": "HTTP " + str(r.status_code)}
+        return r.json()
+
+
+def _processar_prospeccao(job_id: str, cnpjs: list, filtros: dict, db_factory):
+    job = _PROSPECCOES[job_id]
+    job["total"] = len(cnpjs)
+
+    for cnpj in cnpjs:
+        job["processados"] += 1
+        dados = _consultar_cnpj(cnpj)
+
+        if "erro" in dados:
+            job["erros"].append({"cnpj": cnpj, "motivo": dados["erro"]})
+            continue
+
+        if filtros.get("uf") and dados.get("uf", "").upper() != filtros["uf"].upper():
+            job["pulados"] += 1
+            continue
+
+        if filtros.get("cidade"):
+            mun = (dados.get("municipio") or "").upper()
+            if filtros["cidade"].upper() not in mun:
+                job["pulados"] += 1
+                continue
+
+        if filtros.get("cnae"):
+            cnae = str(dados.get("cnae_fiscal") or "")
+            if not cnae.startswith(filtros["cnae"]):
+                job["pulados"] += 1
+                continue
+
+        db = db_factory()
+        try:
+            existe = db.query(models.Lead).filter(models.Lead.documento == cnpj).first()
+            if existe:
+                job["pulados"] += 1
+                continue
+
+            email = dados.get("email") or None
+            tel = dados.get("ddd_telefone_1") or None
+            lead = models.Lead(
+                nome=dados.get("razao_social") or dados.get("nome_fantasia") or "Empresa " + cnpj,
+                empresa=dados.get("nome_fantasia") or dados.get("razao_social"),
+                documento=cnpj,
+                email=email,
+                telefone=tel,
+                etapa="novo",
+                origem="prospeccao",
+                valor_estimado=0,
+                observacoes="CNAE: " + str(dados.get("cnae_fiscal_descricao") or "-")
+                            + " | Situacao: " + str(dados.get("descricao_situacao_cadastral") or "-")
+                            + " | " + str(dados.get("municipio") or "") + "/" + str(dados.get("uf") or ""),
+            )
+            db.add(lead)
+            db.commit()
+            job["criados"] += 1
+        except Exception as exc:
+            db.rollback()
+            job["erros"].append({"cnpj": cnpj, "motivo": str(exc)})
+        finally:
+            db.close()
+
+        time.sleep(1.1)
+
+    job["status"] = "concluido"
+
+
+@app.post("/api/prospeccao")
+def iniciar_prospeccao(payload: dict, db: Session = Depends(get_db)):
+    brutos = payload.get("cnpjs") or []
+    filtros = {
+        "uf": (payload.get("uf") or "").strip().upper() or None,
+        "cidade": (payload.get("cidade") or "").strip() or None,
+        "cnae": (payload.get("cnae") or "").strip() or None,
+    }
+
+    cnpjs = []
+    vistos = set()
+    invalidos = []
+    for b in brutos:
+        c = _limpar_cnpj(str(b))
+        if len(c) != 14:
+            invalidos.append(str(b))
+            continue
+        if c in vistos:
+            continue
+        vistos.add(c)
+        cnpjs.append(c)
+
+    if not cnpjs:
+        raise HTTPException(400, "Nenhum CNPJ valido informado")
+
+    job_id = str(_uuid.uuid4())
+    _PROSPECCOES[job_id] = {
+        "status": "processando",
+        "total": len(cnpjs),
+        "processados": 0,
+        "criados": 0,
+        "pulados": 0,
+        "erros": [],
+        "invalidos": invalidos,
+    }
+
+    from app.database import SessionLocal
+    t = threading.Thread(
+        target=_processar_prospeccao,
+        args=(job_id, cnpjs, filtros, SessionLocal),
+        daemon=True,
+    )
+    t.start()
+
+    return {"job_id": job_id, "total": len(cnpjs), "invalidos": invalidos}
+
+
+@app.get("/api/prospeccao/{job_id}")
+def status_prospeccao(job_id: str):
+    job = _PROSPECCOES.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job nao encontrado")
+    return job
+
+
+@app.get("/prospeccao", response_class=HTMLResponse)
+def pagina_prospeccao():
+    caminho = Path(__file__).parent / "static" / "prospeccao.html"
+    return caminho.read_text(encoding="utf-8")
+
+# ==================== FIM PROSPECCAO ====================
