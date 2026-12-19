@@ -418,49 +418,6 @@ class ProspeccaoIn(BaseModel):
 
 @router.get("/prospeccao/diagnostico")
 def diagnostico_prospeccao(request: Request, db: Session = Depends(get_db)):
-    usuario = usuario_atual(request, db)
-
-    total_local = db.query(func.count(models.Empresa.id)).scalar() or 0
-
-    por_uf = (
-        db.query(models.Empresa.uf, func.count(models.Empresa.id))
-        .group_by(models.Empresa.uf)
-        .order_by(func.count(models.Empresa.id).desc())
-        .limit(30)
-        .all()
-    )
-
-    leads_uf = (
-        db.query(models.Lead.uf, func.count(models.Lead.id))
-        .filter(models.Lead.usuario_id == usuario.id)
-        .group_by(models.Lead.uf)
-        .order_by(func.count(models.Lead.id).desc())
-        .limit(30)
-        .all()
-    )
-
-    return {
-        "provedores_configurados": [
-            p.strip() for p in
-            (os.getenv("PROSPECCAO_PROVEDORES", "local,apify")).split(",")
-            if p.strip()
-        ],
-        "apify_token_presente": bool(os.getenv("APIFY_TOKEN")),
-        "apify_actor": os.getenv(
-            "APIFY_ACTOR", "epicscrapers/brazil-cnpj-scraper"
-        ),
-        "catalogo_total": total_local,
-        "catalogo_por_uf": [{"uf": u, "total": t} for u, t in por_uf],
-        "carteira_total": (
-            db.query(func.count(models.Lead.id))
-            .filter(models.Lead.usuario_id == usuario.id)
-            .scalar()
-        ) or 0,
-        "carteira_por_uf": [{"uf": u, "total": t} for u, t in leads_uf],
-    }
-
-@router.get("/prospeccao/diagnostico")
-def diagnostico_prospeccao(request: Request, db: Session = Depends(get_db)):
     """Ajuda a validar a configuração das fontes em produção."""
     usuario_atual(request, db)
 
@@ -1056,3 +1013,51 @@ def remover_assinante(assinatura_id: str, request: Request,
     db.delete(assinatura)
     db.commit()
     return {"ok": True}
+
+    
+@router.post("/prospeccao/gerar")
+def gerar_prospeccao(dados: ProspeccaoIn, request: Request,
+                     db: Session = Depends(get_db)):
+    usuario = usuario_atual(request, db)
+
+    uf = (dados.uf or "").strip().upper()
+    if len(uf) != 2:
+        raise HTTPException(400, "UF inválida")
+
+    filtros = prospeccao.Filtros(
+        uf=uf,
+        cidade=dados.cidade,
+        cidade_ibge=dados.cidade_ibge,
+        cnae=dados.cnae,
+        porte=dados.porte,
+        quantidade=dados.quantidade,
+        apenas_ativas=dados.apenas_ativas,
+    )
+
+    try:
+        resultado = prospeccao.buscar(db, filtros)
+    except prospeccao.ErroProspeccao as erro:
+        raise HTTPException(502, str(erro))
+
+    for empresa in resultado.empresas:
+        empresa["cnpj_formatado"] = servico_cnpj.formata_cnpj(empresa["cnpj"])
+
+    da_base = buscar_leads_na_base(db, usuario, uf, dados.cidade, dados.cnae)
+
+    registrar(
+        db, usuario, "prospeccao",
+        f"Lista gerada em {dados.cidade or uf}/{uf}",
+        f"{len(resultado.empresas)} no catálogo, {len(da_base)} já na base · "
+        f"fonte: {resultado.fonte or 'nenhuma'}",
+    )
+    db.commit()
+
+    return {
+        "empresas": resultado.empresas,
+        "da_base": da_base,
+        "fonte": resultado.fonte,
+        "aviso": resultado.aviso,
+        "total_catalogo": resultado.total_catalogo,
+        "ufs_carregadas": resultado.ufs_carregadas,
+        "demonstracao": False,
+    }
